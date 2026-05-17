@@ -1,0 +1,505 @@
+================================================================
+  BOT DE DISCORD — ARQUITECTURA MODULAR (PLUGIN SYSTEM)
+  Diseño del sistema de módulos opcionales
+================================================================
+
+La idea principal es que el mismo bot pueda usarse en cualquier
+servidor de Discord, pero cada servidor activa solo las funciones
+que necesita. Si el servidor no juega EVE Online, esas funciones
+quedan desactivadas. Si no quieren música, se apaga. Todo sin
+tocar el código, solo editando un archivo de configuración.
+
+----------------------------------------------------------------
+TABLA DE CONTENIDO
+----------------------------------------------------------------
+1.  Concepto general
+2.  Cómo funciona el sistema de módulos
+3.  El archivo de configuración (modules.json)
+4.  Categorías de módulos
+5.  Módulos siempre activos (núcleo)
+6.  Módulos opcionales — Comunidad
+7.  Módulos opcionales — EVE Online
+8.  Módulos opcionales — Entretenimiento
+9.  Módulos opcionales — Utilidades
+10. Cómo se carga cada módulo (lógica del loader)
+11. Comandos de administración de módulos en Discord
+12. Estructura de carpetas actualizada
+13. Ventajas de esta arquitectura
+14. Casos de uso por tipo de servidor
+15. Reglas y buenas prácticas del sistema
+
+================================================================
+1. CONCEPTO GENERAL
+================================================================
+
+El bot tiene dos partes diferenciadas:
+
+  NÚCLEO (siempre activo)
+  ───────────────────────
+  Es el esqueleto del bot. Siempre está encendido, sin importar
+  qué servidor lo use. Contiene el arranque, la base de datos,
+  la configuración y el sistema que carga y descarga módulos.
+  Nunca se toca una vez que está funcionando.
+
+  MÓDULOS (opcionales, activables/desactivables)
+  ──────────────────────────────────────────────
+  Son las funciones específicas del bot. Cada función es un
+  archivo independiente (un "cog" en discord.py). Se activan
+  o desactivan con un simple true/false en un archivo JSON.
+  Si un módulo falla, el resto del bot sigue funcionando.
+
+================================================================
+2. CÓMO FUNCIONA EL SISTEMA DE MÓDULOS
+================================================================
+
+El flujo es simple:
+
+  1. El administrador edita el archivo modules.json
+     y cambia "enabled": true o "enabled": false
+     en el módulo que quiere activar o desactivar.
+
+  2. Se reinicia el bot (o se usa el comando /recargar).
+
+  3. El bot lee el archivo modules.json al arrancar.
+
+  4. Solo carga los módulos que tienen "enabled": true.
+
+  5. Los módulos desactivados no se cargan, no consumen
+     memoria, no hacen peticiones a APIs y sus comandos
+     no aparecen en el servidor de Discord.
+
+  6. Los administradores pueden ver el estado de todos
+     los módulos con el comando /modulos en Discord.
+
+  7. Opcionalmente, pueden activar/desactivar módulos
+     desde Discord con el comando /togglemodulo sin
+     necesidad de editar el archivo manualmente.
+     (El cambio aplica al reiniciar el bot.)
+
+================================================================
+3. EL ARCHIVO DE CONFIGURACIÓN (modules.json)
+================================================================
+
+Este es el archivo que controla qué está activo y qué no.
+Vive en la raíz del proyecto junto a main.py.
+
+EJEMPLO COMPLETO:
+
+  {
+    "modules": {
+
+      "welcome":      { "enabled": true,  "category": "comunidad"       },
+      "moderation":   { "enabled": true,  "category": "comunidad"       },
+      "roles":        { "enabled": true,  "category": "comunidad"       },
+      "prestige":     { "enabled": true,  "category": "comunidad"       },
+
+      "zkill":        { "enabled": false, "category": "eve_online"      },
+      "prices":       { "enabled": false, "category": "eve_online"      },
+      "events_eve":   { "enabled": false, "category": "eve_online"      },
+      "fit_advisor":  { "enabled": false, "category": "eve_online"      },
+
+      "music":        { "enabled": false, "category": "entretenimiento" },
+
+      "timestamps":   { "enabled": true,  "category": "utilidades"      }
+    }
+  }
+
+CAMPOS:
+  "enabled"   → true = el módulo se carga al arrancar
+                false = el módulo se ignora completamente
+  "category"  → agrupa los módulos por tipo (solo informativo)
+
+================================================================
+4. CATEGORÍAS DE MÓDULOS
+================================================================
+
+Los módulos se organizan en 4 categorías:
+
+  ┌─────────────────────────────────────────────────────────┐
+  │  COMUNIDAD        │ Base de cualquier servidor Discord  │
+  │                   │ Se recomienda siempre activos       │
+  ├─────────────────────────────────────────────────────────┤
+  │  EVE ONLINE       │ Solo para servidores del juego      │
+  │                   │ Desactivar si no se juega EVE       │
+  ├─────────────────────────────────────────────────────────┤
+  │  ENTRETENIMIENTO  │ Música, juegos, diversión           │
+  │                   │ Opcional, requiere recursos extra   │
+  ├─────────────────────────────────────────────────────────┤
+  │  UTILIDADES       │ Herramientas generales              │
+  │                   │ Funcionan para cualquier servidor   │
+  └─────────────────────────────────────────────────────────┘
+
+================================================================
+5. MÓDULOS SIEMPRE ACTIVOS (NÚCLEO)
+================================================================
+
+Estos NO se listan en modules.json porque nunca se desactivan.
+Son la base sin la cual el bot no funciona.
+
+  main.py
+  ───────
+  Arranque del bot. Lee el modules.json y carga los módulos
+  activos. Conecta el bot a Discord. Sin este archivo no hay bot.
+
+  config.py
+  ─────────
+  IDs de canales, roles, y constantes del servidor.
+  Los módulos leen este archivo para saber a qué canal
+  enviar mensajes, qué rol asignar, etc.
+
+  database.py
+  ───────────
+  Configura la base de datos SQLite. Crea las tablas
+  necesarias para los módulos que las usan (prestigio,
+  actividad, configuraciones por servidor).
+
+  cogs/admin.py
+  ─────────────
+  Módulo de administración del propio sistema de módulos.
+  Siempre activo. Contiene los comandos:
+    /modulos      → muestra el estado de todos los módulos
+    /togglemodulo → activa o desactiva un módulo desde Discord
+    /recargar     → recarga un módulo sin reiniciar el bot
+
+================================================================
+6. MÓDULOS OPCIONALES — COMUNIDAD
+================================================================
+
+Se recomienda tenerlos activos en cualquier servidor.
+
+  welcome (Bienvenida)
+  ────────────────────
+  Qué hace:   Detecta cuando un nuevo usuario entra al servidor
+              y envía un mensaje automático al canal configurado.
+  Mensaje:    "Hola {usuario} ¡Bienvenido! Para continuar debes
+              leer y aceptar las reglas, luego presentarte con
+              tu nombre de PJ, rol en EVE, país y captura de
+              skill points."
+  Requiere:   Canal de bienvenida configurado en config.py
+  Depende de: Nada extra
+
+  moderation (Moderación y anti-spam)
+  ────────────────────────────────────
+  Qué hace:   Detecta y restringe comportamiento sospechoso.
+              Bloquea cuentas nuevas (menores a X días).
+              Limita el chat a usuarios no verificados.
+              Detecta patrones de spam automático.
+  Requiere:   Rol de "no verificado" configurado
+  Depende de: Nada extra
+
+  roles (Gestión de roles por inactividad)
+  ─────────────────────────────────────────
+  Qué hace:   Revisa periódicamente la actividad de los miembros.
+              Si un miembro lleva más de 90 días sin escribir,
+              le cambia el rol a "Inactivo" automáticamente.
+              La tarea se ejecuta de forma programada (cron).
+  Requiere:   Rol "Inactivo" creado en el servidor
+  Depende de: APScheduler (librería de Python)
+
+  prestige (Sistema de prestigio)
+  ────────────────────────────────
+  Qué hace:   Sistema de reputación para los miembros.
+              Todos empiezan en 0.
+              Sube automáticamente con actividad en el servidor.
+              Los admins pueden bajarlo con /prestigiodown.
+              Si llega a -10, el usuario es baneado.
+  Comandos:   /prestigiodown @usuario  → baja entre -0.1 y -3.0
+              /prestigio @usuario      → muestra el nivel actual
+              /rankprestigio           → top 10 del servidor
+  Requiere:   Base de datos SQLite (database.py)
+  Depende de: Nada extra
+
+================================================================
+7. MÓDULOS OPCIONALES — EVE ONLINE
+================================================================
+
+Activar solo en servidores de jugadores de EVE Online.
+Si el servidor no es de EVE, dejar todos en false.
+
+  zkill (Notificaciones de killmails)
+  ────────────────────────────────────
+  Qué hace:   Consulta la API de zKillboard cada cierto tiempo.
+              Cuando un miembro de la corporación muere en EVE,
+              envía un mensaje al canal configurado con los datos:
+              quién murió, qué nave, dónde, cuánto valía.
+  Requiere:   ID de corporación de EVE en el .env
+              Canal de killmails configurado en config.py
+  Depende de: aiohttp (para llamadas HTTP), APScheduler
+  API:        https://zkillboard.com/api/ (gratuita, sin auth)
+  Límite:     No consultar más de 1 vez por minuto
+
+  prices (Consulta de precios de mercado)
+  ────────────────────────────────────────
+  Qué hace:   Consulta precios en tiempo real de la API de EVE.
+              Muestra precio de compra y venta en Jita u otros hubs.
+  Comando:    /precio [nombre del item]
+  Requiere:   Credenciales de la API ESI de EVE en el .env
+  Depende de: aiohttp
+  API:        https://esi.evetech.net (gratuita)
+
+  events_eve (Eventos y noticias de EVE)
+  ───────────────────────────────────────
+  Qué hace:   Monitorea las noticias y comunicados oficiales de EVE.
+              Publica automáticamente en el canal de anuncios
+              cuando hay eventos, patches o comunicados nuevos.
+  Requiere:   Canal de anuncios configurado en config.py
+  Depende de: aiohttp, APScheduler
+
+  fit_advisor (Consejo de fit con IA)
+  ────────────────────────────────────
+  Qué hace:   El usuario pide un consejo de fit para una nave.
+              El bot consulta a Claude AI (Anthropic) y genera
+              una sugerencia de equipamiento con explicación.
+              Opcional: puede cruzar datos con fits de zkill.
+  Comando:    /fit [nave] [actividad]
+  Requiere:   API key de Anthropic en el .env (tiene costo)
+  Depende de: anthropic (SDK oficial de Claude)
+  Nota:       Es el módulo más costoso de operar.
+
+================================================================
+8. MÓDULOS OPCIONALES — ENTRETENIMIENTO
+================================================================
+
+  music (Música de YouTube)
+  ──────────────────────────
+  Qué hace:   El bot se conecta a canales de voz y reproduce
+              audio de YouTube.
+  Comandos:   /play [url o búsqueda]
+              /skip
+              /stop
+              /queue  → muestra la cola de canciones
+              /pause y /resume
+  Requiere:   FFmpeg instalado en el sistema operativo
+              yt-dlp (librería de Python)
+  Depende de: discord.py[voice], yt-dlp, ffmpeg-python
+  Nota:       Es el módulo que más recursos consume.
+              En un VPS barato puede causar lag.
+
+================================================================
+9. MÓDULOS OPCIONALES — UTILIDADES
+================================================================
+
+  timestamps (Generador de timestamps de Discord)
+  ─────────────────────────────────────────────────
+  Qué hace:   Genera timestamps en el formato especial de Discord
+              que se muestran en la hora local de cada usuario.
+  Comando:    /timestamp [fecha] [hora] [formato]
+  Formatos:   R = tiempo relativo  ("hace 3 horas")
+              F = fecha completa   ("12 de junio de 2025 a las 20:00")
+              D = solo fecha       ("12 de junio de 2025")
+              T = solo hora        ("20:00:00")
+  Requiere:   Nada extra
+  Nota:       El código base ya estaba creado previamente.
+
+================================================================
+10. CÓMO SE CARGA CADA MÓDULO (LÓGICA DEL LOADER)
+================================================================
+
+Al arrancar el bot, main.py hace lo siguiente:
+
+  1. Abre modules.json y lee la lista de módulos.
+
+  2. Por cada módulo en la lista:
+       SI enabled es true  → intenta cargar el archivo cogs/nombre.py
+       SI enabled es false → lo ignora completamente, no hace nada
+
+  3. Si un módulo no se puede cargar (error en el código,
+     dependencia faltante, etc.), muestra el error en consola
+     pero CONTINÚA cargando el resto. El bot no se cae.
+
+  4. Al terminar, imprime en consola:
+       [OK] Módulos activos: welcome, moderation, roles, timestamps
+       [--] Módulos desactivados: zkill, prices, music, fit_advisor
+
+EJEMPLO DEL FLUJO EN PSEUDOCÓDIGO:
+
+  leer modules.json
+  para cada modulo en la lista:
+    si modulo.enabled == true:
+      intentar cargar cogs/modulo.py
+      si falla: mostrar error, continuar con el siguiente
+    si modulo.enabled == false:
+      ignorar, no cargar nada
+  iniciar el bot
+
+================================================================
+11. COMANDOS DE ADMINISTRACIÓN DE MÓDULOS EN DISCORD
+================================================================
+
+El módulo admin.py (siempre activo) provee estos comandos.
+Solo pueden usarlos usuarios con permisos de administrador.
+
+  /modulos
+  ────────
+  Muestra una lista de todos los módulos con su estado actual.
+  Indica cuáles están activos, cuáles desactivados y su categoría.
+  Solo el administrador puede verlo (mensaje privado/ephemeral).
+
+  /togglemodulo [nombre]
+  ──────────────────────
+  Cambia el estado de un módulo en el archivo modules.json.
+  Si estaba activo lo desactiva, si estaba inactivo lo activa.
+  El cambio se guarda en el archivo pero aplica al reiniciar.
+  Ejemplo: /togglemodulo music → desactiva el módulo de música.
+
+  /recargar [nombre]
+  ──────────────────
+  Recarga un módulo en caliente sin reiniciar el bot completo.
+  Útil para aplicar cambios de código de un módulo específico.
+  Ejemplo: /recargar welcome → recarga solo el módulo de bienvenida.
+
+================================================================
+12. ESTRUCTURA DE CARPETAS ACTUALIZADA
+================================================================
+
+bot-modular/
+│
+├── modules.json          ← AQUÍ se activan y desactivan módulos
+├── main.py               ← lee modules.json y carga lo que está activo
+├── config.py             ← IDs de canales, roles, constantes
+├── database.py           ← SQLite, tablas compartidas entre módulos
+├── .env                  ← tokens y claves secretas (nunca al repo)
+├── .gitignore
+├── requirements.txt
+├── README.md
+│
+├── cogs/
+│   │
+│   ├── admin.py          ← SIEMPRE ACTIVO · gestión de módulos
+│   │
+│   ├── [comunidad]
+│   ├── welcome.py
+│   ├── moderation.py
+│   ├── roles.py
+│   ├── prestige.py
+│   │
+│   ├── [eve_online]
+│   ├── zkill.py
+│   ├── prices.py
+│   ├── events_eve.py
+│   ├── fit_advisor.py
+│   │
+│   ├── [entretenimiento]
+│   ├── music.py
+│   │
+│   └── [utilidades]
+│       └── timestamps.py
+│
+└── utils/
+    ├── eve_api.py        ← funciones compartidas para API de EVE
+    └── helpers.py        ← funciones auxiliares reutilizables
+
+================================================================
+13. VENTAJAS DE ESTA ARQUITECTURA
+================================================================
+
+PARA EL EQUIPO DE DESARROLLO:
+  - Cada persona trabaja en su módulo sin pisar el código
+    de los demás. Total independencia entre archivos.
+  - Si un módulo falla en producción, los demás siguen
+    funcionando. El bot no se cae por un error en un cog.
+  - Es fácil agregar módulos nuevos sin modificar el núcleo.
+    Solo se crea el archivo en cogs/ y se agrega al modules.json.
+  - Facilita las pruebas: se puede probar un módulo activándolo
+    solo en el servidor de prueba.
+
+PARA LOS ADMINISTRADORES DEL SERVIDOR:
+  - No necesitan saber programar para activar o desactivar
+    funciones. Solo editan el modules.json o usan /togglemodulo.
+  - El bot no consume recursos en funciones que no se usan.
+    Si la música está desactivada, no hay procesos de yt-dlp
+    ni FFmpeg corriendo en segundo plano.
+  - Los comandos de módulos desactivados no aparecen en Discord,
+    así que el servidor no se llena de comandos inútiles.
+
+PARA REUTILIZAR EL BOT EN OTROS SERVIDORES:
+  - El mismo código sirve para cualquier servidor.
+  - Un servidor de Minecraft activa: bienvenida, moderación, música.
+  - Un servidor de EVE activa: todo el grupo eve_online.
+  - Un servidor corporativo activa: solo utilidades y moderación.
+  - Solo cambia el modules.json y el .env, el código es idéntico.
+
+================================================================
+14. CASOS DE USO POR TIPO DE SERVIDOR
+================================================================
+
+SERVIDOR DE EVE ONLINE (caso original, Hijos de la Luna):
+  welcome:     true   Bienvenida con instrucciones de EVE
+  moderation:  true   Anti-spam y verificación
+  roles:       true   Gestión de roles por inactividad
+  prestige:    true   Sistema de reputación
+  zkill:       true   Notificaciones de bajas de la corp
+  prices:      true   Precios del mercado de EVE
+  events_eve:  true   Noticias y eventos del juego
+  fit_advisor: true   Consejos de fit con IA
+  music:       true   Música para las fleets
+  timestamps:  true   Para coordinar operaciones por zona horaria
+
+SERVIDOR DE GAMING GENERAL (no EVE):
+  welcome:     true
+  moderation:  true
+  roles:       true
+  prestige:    true
+  zkill:       false  ← no juegan EVE
+  prices:      false  ← no aplica
+  events_eve:  false  ← no aplica
+  fit_advisor: false  ← no aplica
+  music:       true
+  timestamps:  true
+
+SERVIDOR COMUNITARIO O ESTUDIO:
+  welcome:     true
+  moderation:  true
+  roles:       false  ← no les importa la inactividad
+  prestige:    false  ← no quieren sistema de puntos
+  zkill:       false
+  prices:      false
+  events_eve:  false
+  fit_advisor: false
+  music:       false  ← servidor serio, sin música
+  timestamps:  true   ← útil para coordinar horarios
+
+================================================================
+15. REGLAS Y BUENAS PRÁCTICAS DEL SISTEMA
+================================================================
+
+REGLA 1 — INDEPENDENCIA DE MÓDULOS
+  Cada módulo debe funcionar por sí solo. Un módulo no debe
+  importar funciones de otro módulo. Si dos módulos necesitan
+  la misma función, esa función va en utils/helpers.py.
+
+REGLA 2 — FALLO SILENCIOSO
+  Si un módulo no puede cargar (falta una librería, hay un
+  error de sintaxis), el bot debe mostrar el error en consola
+  y continuar cargando los demás módulos. Nunca detener el bot.
+
+REGLA 3 — MÓDULOS SIN ESTADO PROPIO
+  Los módulos no guardan datos en variables globales dentro
+  del archivo. Todos los datos persistentes van a la base de
+  datos (database.py) o al archivo de configuración (config.py).
+
+REGLA 4 — COMANDOS CON PREFIJO DE CATEGORÍA (recomendado)
+  Para evitar conflictos entre módulos, usar prefijos:
+    Módulos de EVE:    /eve_precio, /eve_fit, etc.
+    Módulos de música: /music_play, /music_skip, etc.
+    O agruparlos en subcomandos de Discord (slash commands groups)
+
+REGLA 5 — DOCUMENTAR CADA MÓDULO
+  Cada archivo cog debe tener al inicio un bloque de comentario
+  con: qué hace, qué requiere, qué comandos expone y de qué
+  librerías o APIs depende.
+
+REGLA 6 — EL modules.json SIEMPRE VA AL REPO
+  A diferencia del .env (que nunca se sube), el modules.json
+  SÍ va al repositorio de GitHub. Es la configuración del bot,
+  no contiene secretos. Así el equipo comparte el mismo estado
+  de módulos activos.
+
+REGLA 7 — PRUEBAS POR MÓDULO
+  Antes de activar un módulo en producción, probarlo primero
+  en el servidor de prueba con solo ese módulo activo.
+  Esto aísla los errores y facilita el debugging.
+
+================================================================
+  BOT MODULAR — Un bot, infinitas configuraciones o7
+================================================================
