@@ -4,7 +4,8 @@ from typing import Any
 import discord
 from discord.ext import commands, tasks
 
-from config import CHANNEL_KILLMAILS, EVE_CORP_ID
+from config import EVE_CORP_ID
+from database import get_or_create_guild_config
 from utils.eve_api import fetch_zkill_recent
 from utils.helpers import format_isk
 
@@ -25,11 +26,7 @@ class Zkill(commands.Cog):
     @tasks.loop(minutes=1, wait_first=True)
     async def check_kills(self):
         """Consulta ZKillboard periódicamente y publica nuevos killmails."""
-        if EVE_CORP_ID is None or CHANNEL_KILLMAILS is None:
-            return
-
-        channel = self.bot.get_channel(CHANNEL_KILLMAILS)
-        if channel is None:
+        if EVE_CORP_ID is None:
             return
 
         kills = await fetch_zkill_recent(EVE_CORP_ID)
@@ -48,8 +45,17 @@ class Zkill(commands.Cog):
             self.last_kill_id = max((kill.get("killmail_id") for kill in kills), default=self.last_kill_id)
             return
 
-        for kill in reversed(new_kills):
-            await self.publish_kill(channel, kill)
+        for guild in self.bot.guilds:
+            config = get_or_create_guild_config(guild.id)
+            if config.killmails_channel is None:
+                continue
+
+            channel = self.bot.get_channel(config.killmails_channel)
+            if channel is None:
+                continue
+
+            for kill in reversed(new_kills):
+                await self.publish_kill(channel, kill)
 
         self.last_kill_id = max((kill.get("killmail_id") for kill in kills), default=self.last_kill_id)
 

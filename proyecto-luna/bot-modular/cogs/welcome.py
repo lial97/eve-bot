@@ -1,6 +1,8 @@
 import discord
 from discord.ext import commands
-from config import CHANNEL_BIENVENIDA
+
+from database import get_or_create_guild_config
+
 
 class Welcome(commands.Cog):
     def __init__(self, bot):
@@ -8,10 +10,14 @@ class Welcome(commands.Cog):
 
     @commands.Cog.listener()
     async def on_member_join(self, member):
-        canal = self.bot.get_channel(CHANNEL_BIENVENIDA)
+        config = get_or_create_guild_config(member.guild.id)
+        if config.welcome_channel is None:
+            print(f"ERROR: No hay canal de bienvenida configurado para el servidor {member.guild.id}")
+            return
 
+        canal = self.bot.get_channel(config.welcome_channel)
         if canal is None:
-            print(f"ERROR: No se encontró el canal con ID {CHANNEL_BIENVENIDA}")
+            print(f"ERROR: No se encontró el canal con ID {config.welcome_channel}")
             return
 
         mensaje = (
@@ -26,6 +32,7 @@ class Welcome(commands.Cog):
         )
 
         await canal.send(mensaje)
+
 
 async def setup(bot):
     await bot.add_cog(Welcome(bot))

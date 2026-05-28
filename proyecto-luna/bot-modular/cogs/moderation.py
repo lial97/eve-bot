@@ -4,14 +4,8 @@ from datetime import datetime, timedelta
 import discord
 from discord.ext import commands
 
-from config import (
-    CHANNEL_MOD_LOGS,
-    CHANNEL_VERIFICATION,
-    NEW_ACCOUNT_DAYS,
-    ROLE_NOT_VERIFIED,
-    ROLE_NEW_ACCOUNT,
-    ROLE_VERIFIED,
-)
+from config import NEW_ACCOUNT_DAYS
+from database import get_or_create_guild_config
 
 INVITE_PATTERN = re.compile(r"(discord(?:\.gg|app\.com/invite)|https?://\S+)", re.IGNORECASE)
 
@@ -20,15 +14,15 @@ class Moderation(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    def _has_verified_role(self, member: discord.Member) -> bool:
-        if ROLE_VERIFIED is None:
+    def _has_verified_role(self, member: discord.Member, config) -> bool:
+        if config.role_verified is None:
             return True
-        return any(role.id == ROLE_VERIFIED for role in member.roles)
+        return any(role.id == config.role_verified for role in member.roles)
 
-    def _has_pending_role(self, member: discord.Member) -> bool:
-        if ROLE_NOT_VERIFIED is None:
+    def _has_pending_role(self, member: discord.Member, config) -> bool:
+        if config.role_not_verified is None:
             return False
-        return any(role.id == ROLE_NOT_VERIFIED for role in member.roles)
+        return any(role.id == config.role_not_verified for role in member.roles)
 
     def _is_suspicious_message(self, message: discord.Message) -> bool:
         if message.author.bot:
@@ -53,7 +47,9 @@ class Moderation(commands.Cog):
         return False
 
     async def _report(self, message: discord.Message, description: str) -> None:
-        channel = self.bot.get_channel(CHANNEL_MOD_LOGS) if CHANNEL_MOD_LOGS else message.channel
+        config = get_or_create_guild_config(message.guild.id)
+        channel_id = config.mod_logs_channel
+        channel = self.bot.get_channel(channel_id) if channel_id else message.channel
         embed = discord.Embed(
             title="Moderación detectada",
             description=description,
@@ -69,29 +65,32 @@ class Moderation(commands.Cog):
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
-        if ROLE_NEW_ACCOUNT is None:
+        config = get_or_create_guild_config(member.guild.id)
+        if config.role_new_account is None:
             return
 
         account_age = datetime.utcnow() - member.created_at.replace(tzinfo=None)
         if account_age < timedelta(days=NEW_ACCOUNT_DAYS):
-            role = member.guild.get_role(ROLE_NEW_ACCOUNT)
+            role = member.guild.get_role(config.role_new_account)
             if role is not None:
                 await member.add_roles(role, reason="Cuenta nueva, aplica rol de revisión")
 
-            mod_channel = self.bot.get_channel(CHANNEL_MOD_LOGS)
-            if mod_channel is not None:
-                await mod_channel.send(
-                    f"Cuenta nueva detectada: {member.mention}. Edad de cuenta: {account_age.days} días."
-                )
+            if config.mod_logs_channel:
+                mod_channel = self.bot.get_channel(config.mod_logs_channel)
+                if mod_channel is not None:
+                    await mod_channel.send(
+                        f"Cuenta nueva detectada: {member.mention}. Edad de cuenta: {account_age.days} días."
+                    )
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         if message.author.bot or not message.guild:
             return
 
-        if ROLE_NOT_VERIFIED is not None and CHANNEL_VERIFICATION is not None:
-            if self._has_pending_role(message.author) and not self._has_verified_role(message.author):
-                if message.channel.id != CHANNEL_VERIFICATION:
+        config = get_or_create_guild_config(message.guild.id)
+        if config.role_not_verified is not None and config.verification_channel is not None:
+            if self._has_pending_role(message.author, config) and not self._has_verified_role(message.author, config):
+                if message.channel.id != config.verification_channel:
                     try:
                         await message.delete()
                     except discord.Forbidden:
@@ -113,19 +112,20 @@ class Moderation(commands.Cog):
     @commands.command(name="verify")
     @commands.has_permissions(administrator=True)
     async def verify(self, ctx: commands.Context, member: discord.Member):
-        if ROLE_VERIFIED is None:
+        config = get_or_create_guild_config(ctx.guild.id)
+        if config.role_verified is None:
             await ctx.send("No se ha configurado el rol de verificado.")
             return
 
-        role_verified = ctx.guild.get_role(ROLE_VERIFIED)
+        role_verified = ctx.guild.get_role(config.role_verified)
         if role_verified is None:
             await ctx.send("El rol de verificado no existe en este servidor.")
             return
 
         await member.add_roles(role_verified, reason="Usuario verificado por staff")
 
-        if ROLE_NOT_VERIFIED is not None:
-            role_pending = ctx.guild.get_role(ROLE_NOT_VERIFIED)
+        if config.role_not_verified is not None:
+            role_pending = ctx.guild.get_role(config.role_not_verified)
             if role_pending is not None:
                 await member.remove_roles(role_pending, reason="Usuario verificado por staff")
 
@@ -134,18 +134,19 @@ class Moderation(commands.Cog):
     @commands.command(name="unverify")
     @commands.has_permissions(administrator=True)
     async def unverify(self, ctx: commands.Context, member: discord.Member):
-        if ROLE_NOT_VERIFIED is None:
+        config = get_or_create_guild_config(ctx.guild.id)
+        if config.role_not_verified is None:
             await ctx.send("No se ha configurado el rol de no verificado.")
             return
 
-        role_pending = ctx.guild.get_role(ROLE_NOT_VERIFIED)
+        role_pending = ctx.guild.get_role(config.role_not_verified)
         if role_pending is None:
             await ctx.send("El rol de no verificado no existe en este servidor.")
             return
 
         await member.add_roles(role_pending, reason="Usuario marcado como no verificado")
-        if ROLE_VERIFIED is not None:
-            role_verified = ctx.guild.get_role(ROLE_VERIFIED)
+        if config.role_verified is not None:
+            role_verified = ctx.guild.get_role(config.role_verified)
             if role_verified is not None:
                 await member.remove_roles(role_verified, reason="Usuario desverificado")
 
@@ -154,11 +155,12 @@ class Moderation(commands.Cog):
     @commands.command(name="warn")
     @commands.has_permissions(kick_members=True)
     async def warn(self, ctx: commands.Context, member: discord.Member, *, reason: str = "Sin razón proporcionada"):
-        if CHANNEL_MOD_LOGS is None:
+        config = get_or_create_guild_config(ctx.guild.id)
+        if config.mod_logs_channel is None:
             await ctx.send(f"Advertencia: {member.mention} — {reason}")
             return
 
-        mod_channel = self.bot.get_channel(CHANNEL_MOD_LOGS)
+        mod_channel = self.bot.get_channel(config.mod_logs_channel)
         if mod_channel is None:
             await ctx.send("No se encontró el canal de moderación configurado.")
             return

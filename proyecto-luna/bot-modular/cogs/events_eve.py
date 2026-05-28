@@ -6,7 +6,7 @@ import aiohttp
 import discord
 from discord.ext import commands, tasks
 
-from config import CHANNEL_ANNOUNCEMENTS
+from database import get_or_create_guild_config
 
 FEED_URLS = [
     "https://www.eveonline.com/news/rss",
@@ -30,13 +30,6 @@ class EventsEve(commands.Cog):
     @tasks.loop(hours=6, wait_first=True)
     async def check_news(self):
         """Busca noticias nuevas de EVE Online periódicamente."""
-        if CHANNEL_ANNOUNCEMENTS is None:
-            return
-
-        channel = self.bot.get_channel(CHANNEL_ANNOUNCEMENTS)
-        if channel is None:
-            return
-
         new_articles = []
         for feed_url in FEED_URLS:
             articles = await self.fetch_feed(feed_url)
@@ -53,16 +46,25 @@ class EventsEve(commands.Cog):
         if not new_articles:
             return
 
-        for article in sorted(new_articles, key=lambda item: item.get("published", datetime.utcnow())):
-            embed = discord.Embed(
-                title=article.get("title", "Noticia EVE"),
-                description=article.get("description", "No hay descripción disponible."),
-                color=discord.Color.dark_blue(),
-                timestamp=article.get("published", datetime.utcnow()),
-                url=article.get("link"),
-            )
-            embed.set_footer(text="Noticia oficial de EVE Online")
-            await channel.send(embed=embed)
+        for guild in self.bot.guilds:
+            config = get_or_create_guild_config(guild.id)
+            if config.announcements_channel is None:
+                continue
+
+            channel = self.bot.get_channel(config.announcements_channel)
+            if channel is None:
+                continue
+
+            for article in sorted(new_articles, key=lambda item: item.get("published", datetime.utcnow())):
+                embed = discord.Embed(
+                    title=article.get("title", "Noticia EVE"),
+                    description=article.get("description", "No hay descripción disponible."),
+                    color=discord.Color.dark_blue(),
+                    timestamp=article.get("published", datetime.utcnow()),
+                    url=article.get("link"),
+                )
+                embed.set_footer(text="Noticia oficial de EVE Online")
+                await channel.send(embed=embed)
 
     async def fetch_feed(self, url: str) -> list[dict]:
         """Descarga y parsea un feed RSS/Atom para noticias de EVE Online."""
