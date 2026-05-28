@@ -10,13 +10,16 @@ from database import init_db
 
 logging.basicConfig(level=logging.INFO)
 
+# Intents necesarios para recibir eventos de miembros y contenido de mensajes
 intents = discord.Intents.default()
 intents.members = True
 intents.message_content = True
 
+# Bot basado en comandos de prefijo "!". Se puede cambiar a slash commands en el futuro.
 bot = commands.Bot(command_prefix="!", intents=intents)
 
 async def main():
+    """Inicializa la base de datos, carga los módulos activos y arranca el bot."""
     init_db()
 
     try:
@@ -27,6 +30,7 @@ async def main():
         modules = {}
 
     for module_name, module_config in modules.items():
+        # Solo cargamos módulos que estén activados en modules.json
         if not module_config.get("enabled", False):
             logging.info("Módulo deshabilitado: %s", module_name)
             continue
