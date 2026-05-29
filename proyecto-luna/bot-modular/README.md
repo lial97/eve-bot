@@ -129,3 +129,77 @@ python main.py
 - Después de cambiar `modules.json`, debes reiniciar el bot para que cargue el nuevo estado de módulos.
 - Si usas `!config`, el cambio se escribe automáticamente en `modules.json`.
 - No compartas tu `.env` ni tu token de Discord.
+
+### Ejemplo de uso de `!config`
+
+```env
+DISCORD_TOKEN=tu_token_de_discord
+DATABASE_PATH=bot.db
+
+CHANNEL_BIENVENIDA=123456789012345678
+CHANNEL_MOD_LOGS=123456789012345678
+CHANNEL_VERIFICATION=123456789012345678
+CHANNEL_KILLMAILS=123456789012345678
+CHANNEL_ANNOUNCEMENTS=123456789012345678
+CHANNEL_CONFIG_LOGS=123456789012345678
+
+ROLE_VERIFIED=123456789012345678
+ROLE_NOT_VERIFIED=123456789012345678
+ROLE_INACTIVE=123456789012345678
+ROLE_NEW_ACCOUNT=123456789012345678
+
+NEW_ACCOUNT_DAYS=7
+INACTIVITY_DAYS=90
+
+EVE_CORP_ID=123456789
+EVE_REGION_JITA=10000002
+ANTHROPIC_API_KEY=tu_api_key_anthropic
+```
+
+```bash
+!config
+```
+
+```bash
+!config welcome enable
+```
+
+```bash
+!config moderation enable
+```
+
+```bash
+!config roles enable
+```
+
+```bash
+!config prestige enable
+```
+
+```bash
+!config timestamps enable
+```
+
+```bash
+!config music enable
+```
+
+```bash
+!config zkill enable
+```
+
+```bash
+!config prices enable
+```
+
+```bash
+!config events_eve enable
+```
+
+```bash
+!config fit_advisor enable
+```
+
+```bash
+!config
+```
