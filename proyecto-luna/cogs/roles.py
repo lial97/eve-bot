@@ -37,7 +37,7 @@ class Roles(commands.Cog):
                 activity.last_active = datetime.utcnow()
             session.commit()
 
-    @tasks.loop(hours=24, wait_first=True)
+    @tasks.loop(hours=24)
     async def check_inactivity(self):
         threshold = datetime.utcnow() - timedelta(days=INACTIVITY_DAYS)
 

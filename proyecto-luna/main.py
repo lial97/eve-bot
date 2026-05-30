@@ -15,8 +15,18 @@ intents = discord.Intents.default()
 intents.members = True
 intents.message_content = True
 
-# Bot basado en comandos de prefijo "!". Se puede cambiar a slash commands en el futuro.
+# Bot basado en comandos de prefijo "!" y soporte de slash commands.
 bot = commands.Bot(command_prefix="!", intents=intents)
+
+@bot.event
+async def on_ready():
+    """Evento que se ejecuta cuando el bot está listo y sincroniza los comandos slash."""
+    logging.info("Bot conectado como %s", bot.user)
+    try:
+        await bot.tree.sync()
+        logging.info("Slash commands sincronizados correctamente.")
+    except Exception as error:
+        logging.exception("Error sincronizando los slash commands: %s", error)
 
 async def main():
     """Inicializa la base de datos, carga los módulos activos y arranca el bot."""

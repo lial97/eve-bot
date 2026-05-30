@@ -7,9 +7,9 @@
     "prestige": { "enabled": true, "category": "comunidad" },
     "timestamps": { "enabled": true, "category": "utilidades" },
     "music": { "enabled": true, "category": "entretenimiento" },
-    "zkill": { "enabled": true, "category": "eve_online" },
-    "prices": { "enabled": true, "category": "eve_online" },
-    "events_eve": { "enabled": true, "category": "eve_online" },
-    "fit_advisor": { "enabled": true, "category": "eve_online" }
+    "zkill": { "enabled": false, "category": "eve_online" },
+    "prices": { "enabled": false, "category": "eve_online" },
+    "events_eve": { "enabled": false, "category": "eve_online" },
+    "fit_advisor": { "enabled": false, "category": "eve_online" }
   }
 }

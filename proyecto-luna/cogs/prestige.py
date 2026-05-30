@@ -79,6 +79,7 @@ class PrestigeCog(commands.Cog):
                 .order_by(Prestige.points.desc())
                 .limit(10)
                 .all()
+            )
 
         if not records:
             await ctx.send("No hay datos de prestigio todavía.")
