@@ -3,36 +3,77 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Carga variables desde .env en la raíz del bot
+# Carga las variables del archivo .env ubicado en la raíz del proyecto.
+# Si una variable no está en .env, os.getenv() retorna el valor por defecto indicado.
+# NUNCA pongas valores secretos hardcodeados aquí; todo va en .env.
 load_dotenv()
 
-# Token del bot de Discord
+# ----------------------------------------------------------------
+#  DISCORD
+# ----------------------------------------------------------------
+
+# Token de autenticación del bot. Se obtiene en:
+# discord.com/developers/applications → Tu app → Bot → Reset Token
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
 
-# Base de datos SQLite local
+# ----------------------------------------------------------------
+#  BASE DE DATOS
+# ----------------------------------------------------------------
+
+# Ruta del archivo SQLite en disco. Por defecto se crea en la raíz del proyecto.
+# Para mover la DB a otra ruta, cambia DATABASE_PATH en el .env.
 DATABASE_PATH = os.getenv("DATABASE_PATH", "bot.db")
+
+# URL que SQLAlchemy usa para conectarse. Path.resolve() convierte la ruta a absoluta,
+# lo que evita problemas si el bot se ejecuta desde un directorio diferente.
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{Path(DATABASE_PATH).resolve()}")
 
-# Días de antigüedad para cuentas nuevas o inactivos
+# ----------------------------------------------------------------
+#  REGLAS DE MODERACIÓN
+# ----------------------------------------------------------------
+
+# Cuentas con menos de estos días de antigüedad se marcan como "cuenta nueva".
+# Se puede ajustar desde el .env sin tocar código. Por defecto: 7 días.
 NEW_ACCOUNT_DAYS = int(os.getenv("NEW_ACCOUNT_DAYS", "7"))
+
+# Miembros sin actividad por esta cantidad de días reciben el rol Inactivo.
+# Lo usa cogs/roles.py en su tarea programada. Por defecto: 90 días.
 INACTIVITY_DAYS = int(os.getenv("INACTIVITY_DAYS", "90"))
 
-# Configuración de EVE Online
+# ----------------------------------------------------------------
+#  EVE ONLINE
+# ----------------------------------------------------------------
+
+# ID de la corporación en EVE Online. Lo usa cogs/zkill.py para filtrar
+# solo los killmails que pertenecen a la corp.
+# Se convierte a int solo si el valor existe, para no crashear si no está en .env.
 EVE_CORP_ID = int(os.getenv("EVE_CORP_ID")) if os.getenv("EVE_CORP_ID") else None
+
+# ID de la región de Jita (el hub principal de mercado en EVE).
+# Lo usa cogs/prices.py para consultar precios. 10000002 = The Forge (región de Jita).
 EVE_REGION_JITA = int(os.getenv("EVE_REGION_JITA", "10000002"))
+
+# API key de Anthropic para el fit advisor con Claude AI.
+# Solo necesaria si el módulo fit_advisor está habilitado en modules.json.
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 
-# Mapeo de nombres lógicos a rutas de cogs
+# ----------------------------------------------------------------
+#  MÓDULOS (mapeo nombre → ruta del cog)
+# ----------------------------------------------------------------
+
+# main.py usa este diccionario para saber qué archivo cargar por cada módulo.
+# modules.json controla cuáles están activos (enabled: true/false).
+# Para agregar un módulo nuevo: crea el archivo en /cogs y añade la entrada aquí.
 MODULE_EXTENSIONS = {
-    "admin": "cogs.admin",
-    "welcome": "cogs.welcome",
-    "moderation": "cogs.moderation",
-    "roles": "cogs.roles",
-    "prestige": "cogs.prestige",
-    "timestamps": "cogs.timestamps",
-    "music": "cogs.music",
-    "zkill": "cogs.zkill",
-    "prices": "cogs.prices",
-    "events_eve": "cogs.events_eve",
-    "fit_advisor": "cogs.fit_advisor"
+    "admin":      "cogs.admin",       # Comandos de administración general
+    "welcome":    "cogs.welcome",     # Bienvenida automática a nuevos miembros
+    "moderation": "cogs.moderation",  # Anti-spam, mute, verificación de miembros
+    "roles":      "cogs.roles",       # Rol de inactivo por falta de actividad (+90 días)
+    "prestige":   "cogs.prestige",    # Sistema de prestigio y auto-ban en -10 puntos
+    "timestamps": "cogs.timestamps",  # Generador de timestamps de Discord
+    "music":      "cogs.music",       # Reproducción de música de YouTube con yt-dlp
+    "zkill":      "cogs.zkill",       # Notificaciones de killmails desde zKillboard
+    "prices":     "cogs.prices",      # Consulta de precios de items en EVE Online
+    "events_eve": "cogs.events_eve",  # Noticias y eventos oficiales de EVE Online
+    "fit_advisor":"cogs.fit_advisor", # Consejos de fit con Claude AI (Anthropic)
 }

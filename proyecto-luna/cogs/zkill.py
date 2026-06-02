@@ -15,17 +15,27 @@ class Zkill(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
+        # Guarda el ID del último killmail procesado para no repetir notificaciones.
+        # Se resetea a None cada vez que el bot reinicia (no persiste en DB).
+        # Si se quiere persistencia entre reinicios, guardar este valor en la DB.
         self.last_kill_id = None
 
     @commands.Cog.listener()
     async def on_ready(self):
-        """Inicia el bucle de comprobación cuando el bot esté listo."""
+        """Inicia el bucle de polling cuando el bot está conectado y listo."""
+        # is_running() evita iniciar el loop dos veces si on_ready se dispara más de una vez
         if not self.check_kills.is_running():
             self.check_kills.start()
 
     @tasks.loop(minutes=1, wait_first=True)
     async def check_kills(self):
-        """Consulta ZKillboard periódicamente y publica nuevos killmails."""
+        """
+        Tarea que corre cada 1 minuto y publica killmails nuevos en cada servidor.
+        wait_first=True hace que espere 1 minuto antes de la primera ejecución,
+        evitando spam al arrancar el bot.
+        El intervalo de 1 minuto respeta el rate limit de zKillboard.
+        """
+        # Si EVE_CORP_ID no está configurado en .env, no hay nada que consultar
         if EVE_CORP_ID is None:
             return
 
@@ -33,6 +43,7 @@ class Zkill(commands.Cog):
         if kills is None:
             return
 
+        # Filtramos solo los kills con ID mayor al último que ya procesamos
         new_kills = []
         for kill in kills:
             kill_id = kill.get("killmail_id")
@@ -42,11 +53,14 @@ class Zkill(commands.Cog):
                 new_kills.append(kill)
 
         if not new_kills:
+            # Aunque no haya kills nuevos, actualizamos el marcador con el más reciente
             self.last_kill_id = max((kill.get("killmail_id") for kill in kills), default=self.last_kill_id)
             return
 
+        # Publicamos en todos los servidores donde el bot esté activo
         for guild in self.bot.guilds:
             config = get_or_create_guild_config(guild.id)
+            # Si el servidor no tiene canal de killmails configurado, lo saltamos
             if config.killmails_channel is None:
                 continue
 
@@ -54,18 +68,27 @@ class Zkill(commands.Cog):
             if channel is None:
                 continue
 
+            # reversed() para publicar del más antiguo al más nuevo (orden cronológico)
             for kill in reversed(new_kills):
                 await self.publish_kill(channel, kill)
 
+        # Actualizamos el marcador al kill más reciente de esta tanda
         self.last_kill_id = max((kill.get("killmail_id") for kill in kills), default=self.last_kill_id)
 
     async def publish_kill(self, channel: discord.TextChannel, kill: dict[str, Any]) -> None:
-        """Construye y envía un mensaje de Discord con los detalles del killmail."""
+        """
+        Construye el embed con los datos del killmail y lo envía al canal.
+        Los campos se extraen con .get() y valores por defecto para no crashear
+        si zKillboard devuelve un killmail con datos incompletos.
+        """
         victim = kill.get("victim", {})
         zkb = kill.get("zkb", {})
+
         value = zkb.get("totalValue", 0.0)
         ship_name = victim.get("ship_type_name", "desconocida")
+        # solar_system_name y systemName son campos alternativos según la versión de la API
         system_name = kill.get("solar_system_name") or kill.get("systemName", "desconocido")
+        # character_name puede no existir si quien murió es una estructura (no un jugador)
         victim_name = victim.get("character_name") or victim.get("alliance_name") or "Desconocido"
         kill_url = f"https://zkillboard.com/kill/{kill.get('killmail_id')}/"
 
@@ -74,18 +97,22 @@ class Zkill(commands.Cog):
             description=f"{victim_name} fue destruido en {system_name}",
             color=discord.Color.red(),
             timestamp=datetime.utcnow(),
-            url=kill_url,
+            url=kill_url,  # El título del embed se convierte en enlace clickeable
         )
         embed.add_field(name="Nave", value=ship_name, inline=True)
         embed.add_field(name="Valor", value=format_isk(value), inline=True)
-        embed.add_field(name="Canal", value=system_name, inline=True)
+        embed.add_field(name="Sistema", value=system_name, inline=True)
         embed.set_footer(text="Datos proporcionados por zKillboard")
 
         await channel.send(embed=embed)
 
     @commands.command(name="zkill")
     async def manual_zkill(self, ctx: commands.Context):
-        """Comando para forzar una comprobación manual de killmails."""
+        """
+        Comando de prefijo: !zkill
+        Fuerza una comprobación inmediata sin esperar el próximo ciclo de 1 minuto.
+        Útil para depurar o para que un mod verifique que el sistema funciona.
+        """
         await ctx.send("Buscando killmails recientes...")
         await self.check_kills()
         await ctx.send("Búsqueda completada.")
