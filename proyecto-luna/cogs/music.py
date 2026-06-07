@@ -2,6 +2,7 @@ import asyncio
 from functools import partial
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 from yt_dlp import YoutubeDL
 
@@ -60,119 +61,133 @@ class Music(commands.Cog):
             return data["entries"][0]
         return data
 
-    async def _start_playback(self, ctx: commands.Context):
+    async def _start_playback(self, interaction: discord.Interaction):
         """
         Inicia la reproducción del primer item de la cola.
-        Se llama solo cuando el bot NO está reproduciendo nada (!play inicial).
+        Se llama solo cuando el bot NO está reproduciendo nada (/play inicial).
         El callback after_play usa create_task porque after es una función síncrona
         que se llama desde un hilo de FFmpeg — no puede hacer await directamente.
         """
-        queue = self._get_queue(ctx.guild.id)
-        if not queue or ctx.guild is None:
+        if interaction.guild is None:
             return
 
-        voice_client = ctx.guild.voice_client
+        queue = self._get_queue(interaction.guild.id)
+        if not queue:
+            return
+
+        voice_client = interaction.guild.voice_client
         if voice_client is None:
             return
 
+        text_channel = interaction.channel
         song = queue.pop(0)
         source = discord.FFmpegPCMAudio(song["url"], **FFMPEG_OPTIONS)
 
         def after_play(error):
-            if error:
-                self.bot.loop.create_task(ctx.send(f"Error al reproducir la canción: {error}"))
-            self.bot.loop.create_task(self._play_next(ctx))
+            if error and text_channel is not None:
+                self.bot.loop.create_task(text_channel.send(f"Error al reproducir la canción: {error}"))
+            self.bot.loop.create_task(self._play_next(interaction))
 
         voice_client.play(source, after=after_play)
-        await ctx.send(f"Reproduciendo ahora: **{song['title']}**")
+        if text_channel is not None:
+            await text_channel.send(f"Reproduciendo ahora: **{song['title']}**")
 
-    async def _play_next(self, ctx: commands.Context):
+    async def _play_next(self, interaction: discord.Interaction):
         """
         Avanza al siguiente item en la cola al terminar la canción actual.
         Se llama automáticamente desde el callback after_play de FFmpeg.
         Si la cola está vacía, el bot se queda en el canal sin reproducir nada.
         """
-        queue = self._get_queue(ctx.guild.id)
+        if interaction.guild is None:
+            return
+
+        queue = self._get_queue(interaction.guild.id)
         if not queue:
             return
-        voice_client = ctx.guild.voice_client
+        voice_client = interaction.guild.voice_client
         if voice_client is None:
             return
 
+        text_channel = interaction.channel
         song = queue.pop(0)
         source = discord.FFmpegPCMAudio(song["url"], **FFMPEG_OPTIONS)
 
         def after_play(error):
-            if error:
-                self.bot.loop.create_task(ctx.send(f"Error al reproducir la canción: {error}"))
-            self.bot.loop.create_task(self._play_next(ctx))
+            if error and text_channel is not None:
+                self.bot.loop.create_task(text_channel.send(f"Error al reproducir la canción: {error}"))
+            self.bot.loop.create_task(self._play_next(interaction))
 
         voice_client.play(source, after=after_play)
-        await ctx.send(f"Reproduciendo ahora: **{song['title']}**")
+        if text_channel is not None:
+            await text_channel.send(f"Reproduciendo ahora: **{song['title']}**")
 
-    async def _connect_voice(self, ctx: commands.Context):
+    async def _connect_voice(self, interaction: discord.Interaction):
         """
         Conecta el bot al canal de voz del autor del comando.
-        Retorna None (en lugar de lanzar excepción) si el autor no está en un canal,
-        para que los comandos puedan hacer `if voice_client is None: return` limpiamente.
+        Retorna None si el autor no está en un canal.
         """
-        if ctx.author.voice is None or ctx.author.voice.channel is None:
-            await ctx.send("Debes estar conectado a un canal de voz para usar este comando.")
+        author = interaction.user
+        if not isinstance(author, discord.Member):
+            await interaction.response.send_message("Este comando solo funciona en servidores.", ephemeral=True)
             return None
 
-        channel = ctx.author.voice.channel
+        if author.voice is None or author.voice.channel is None:
+            await interaction.response.send_message("Debes estar conectado a un canal de voz para usar este comando.", ephemeral=True)
+            return None
+
+        channel = author.voice.channel
         return await channel.connect()
 
-    @commands.command(name="join")
-    async def join(self, ctx: commands.Context):
-        """Comando: !join — conecta el bot al canal de voz del usuario."""
-        if ctx.guild is None:
+    @app_commands.command(name="join", description="Conecta el bot al canal de voz del usuario")
+    async def join(self, interaction: discord.Interaction):
+        """Slash command: /join — conecta el bot al canal de voz."""
+        if interaction.guild is None:
+            await interaction.response.send_message("Este comando solo funciona en servidores.", ephemeral=True)
             return
 
-        if ctx.guild.voice_client is not None:
-            await ctx.send("Ya estoy en un canal de voz.")
+        if interaction.guild.voice_client is not None:
+            await interaction.response.send_message("Ya estoy en un canal de voz.", ephemeral=True)
             return
 
-        voice_client = await self._connect_voice(ctx)
+        voice_client = await self._connect_voice(interaction)
         if voice_client is not None:
-            await ctx.send(f"Conectado a {voice_client.channel.name}.")
+            await interaction.response.send_message(f"Conectado a {voice_client.channel.name}.")
 
-    @commands.command(name="leave")
-    async def leave(self, ctx: commands.Context):
-        """Comando: !leave — desconecta el bot y limpia la cola de ese servidor."""
-        if ctx.guild is None or ctx.guild.voice_client is None:
-            await ctx.send("No estoy conectado a ningún canal de voz.")
+    @app_commands.command(name="leave", description="Desconecta el bot del canal de voz")
+    async def leave(self, interaction: discord.Interaction):
+        """Slash command: /leave — desconecta el bot y limpia la cola."""
+        if interaction.guild is None or interaction.guild.voice_client is None:
+            await interaction.response.send_message("No estoy conectado a ningún canal de voz.", ephemeral=True)
             return
 
-        await ctx.guild.voice_client.disconnect()
-        # Borramos la cola del servidor al salir para evitar que queden canciones
-        # "fantasma" si el bot vuelve a conectarse más tarde.
-        self.queues.pop(ctx.guild.id, None)
-        await ctx.send("Me he desconectado del canal de voz.")
+        await interaction.guild.voice_client.disconnect()
+        self.queues.pop(interaction.guild.id, None)
+        await interaction.response.send_message("Me he desconectado del canal de voz.")
 
-    @commands.command(name="play")
-    async def play(self, ctx: commands.Context, *, search: str):
+    @app_commands.command(name="play", description="Reproduce una canción o añade a la cola")
+    @app_commands.describe(search="Nombre o URL de la canción")
+    async def play(self, interaction: discord.Interaction, *, search: str):
         """
-        Comando: !play [nombre o URL] — añade una canción a la cola y reproduce si está libre.
-        Si el bot no está en un canal de voz, se une automáticamente al del usuario.
-        Si ya hay algo reproduciéndose, la canción se encola para después.
+        Slash command: /play [search]
+        Busca la canción en YouTube o URL y la encola.
         """
-        if ctx.guild is None:
+        if interaction.guild is None:
+            await interaction.response.send_message("Este comando solo funciona en servidores.", ephemeral=True)
             return
 
-        voice_client = ctx.guild.voice_client
+        voice_client = interaction.guild.voice_client
         if voice_client is None:
-            voice_client = await self._connect_voice(ctx)
+            voice_client = await self._connect_voice(interaction)
             if voice_client is None:
                 return
 
         info = await self._extract_info(search)
         if info is None:
-            await ctx.send("No pude encontrar la canción solicitada.")
+            await interaction.response.send_message("No pude encontrar la canción solicitada.", ephemeral=True)
             return
 
         if "url" not in info:
-            await ctx.send("No se pudo obtener la URL de reproducción.")
+            await interaction.response.send_message("No se pudo obtener la URL de reproducción.", ephemeral=True)
             return
 
         song = {
@@ -180,61 +195,54 @@ class Music(commands.Cog):
             "url": info["url"],
             "webpage_url": info.get("webpage_url"),
         }
-        queue = self._get_queue(ctx.guild.id)
+        queue = self._get_queue(interaction.guild.id)
         queue.append(song)
 
-        await ctx.send(f"Añadido a la cola: **{song['title']}**")
+        await interaction.response.send_message(f"Añadido a la cola: **{song['title']}**")
 
-        # Solo iniciamos la reproducción si el bot está libre;
-        # si ya está reproduciendo, after_play llamará a _play_next automáticamente.
         if not voice_client.is_playing():
-            await self._start_playback(ctx)
+            await self._start_playback(interaction)
 
-    @commands.command(name="skip")
-    async def skip(self, ctx: commands.Context):
-        """
-        Comando: !skip — detiene la canción actual.
-        FFmpeg llama a after_play al terminar, que encadena _play_next con la siguiente.
-        """
-        if ctx.guild is None or ctx.guild.voice_client is None:
-            await ctx.send("No estoy reproduciendo nada.")
+    @app_commands.command(name="skip", description="Salta la canción actual")
+    async def skip(self, interaction: discord.Interaction):
+        """Slash command: /skip — salta la canción actual."""
+        if interaction.guild is None or interaction.guild.voice_client is None:
+            await interaction.response.send_message("No estoy reproduciendo nada.", ephemeral=True)
             return
 
-        voice_client = ctx.guild.voice_client
+        voice_client = interaction.guild.voice_client
         if voice_client.is_playing():
             voice_client.stop()
-            await ctx.send("Canción saltada.")
+            await interaction.response.send_message("Canción saltada.")
         else:
-            await ctx.send("No hay reproducción activa.")
+            await interaction.response.send_message("No hay reproducción activa.", ephemeral=True)
 
-    @commands.command(name="stop")
-    async def stop(self, ctx: commands.Context):
-        """
-        Comando: !stop — detiene la reproducción y vacía la cola, pero no desconecta el bot.
-        Para desconectar también, usar !leave.
-        """
-        if ctx.guild is None or ctx.guild.voice_client is None:
-            await ctx.send("No estoy reproduciendo nada.")
+    @app_commands.command(name="stop", description="Detiene la reproducción y borra la cola")
+    async def stop(self, interaction: discord.Interaction):
+        """Slash command: /stop — detiene la reproducción y borra la cola."""
+        if interaction.guild is None or interaction.guild.voice_client is None:
+            await interaction.response.send_message("No estoy reproduciendo nada.", ephemeral=True)
             return
 
-        voice_client = ctx.guild.voice_client
+        voice_client = interaction.guild.voice_client
         voice_client.stop()
-        self.queues.pop(ctx.guild.id, None)
-        await ctx.send("Reproducción detenida y cola borrada.")
+        self.queues.pop(interaction.guild.id, None)
+        await interaction.response.send_message("Reproducción detenida y cola borrada.")
 
-    @commands.command(name="queue")
-    async def queue_command(self, ctx: commands.Context):
-        """Comando: !queue — muestra las canciones pendientes en la cola (no incluye la actual)."""
-        if ctx.guild is None:
+    @app_commands.command(name="queue", description="Muestra la cola de reproducción")
+    async def queue_command(self, interaction: discord.Interaction):
+        """Slash command: /queue — muestra las canciones pendientes en la cola."""
+        if interaction.guild is None:
+            await interaction.response.send_message("Este comando solo funciona en servidores.", ephemeral=True)
             return
 
-        queue = self._get_queue(ctx.guild.id)
+        queue = self._get_queue(interaction.guild.id)
         if not queue:
-            await ctx.send("La cola de reproducción está vacía.")
+            await interaction.response.send_message("La cola de reproducción está vacía.", ephemeral=True)
             return
 
         lines = [f"{index + 1}. {item['title']}" for index, item in enumerate(queue)]
-        await ctx.send("Cola de reproducción:\n" + "\n".join(lines))
+        await interaction.response.send_message("Cola de reproducción:\n" + "\n".join(lines))
 
 
 async def setup(bot):

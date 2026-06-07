@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Any
 
 import discord
+from discord import app_commands
 from discord.ext import commands, tasks
 
 from config import EVE_CORP_ID
@@ -106,16 +107,15 @@ class Zkill(commands.Cog):
 
         await channel.send(embed=embed)
 
-    @commands.command(name="zkill")
-    async def manual_zkill(self, ctx: commands.Context):
+    @app_commands.command(name="zkill", description="Forzar comprobación manual de killmails")
+    async def manual_zkill(self, interaction: discord.Interaction):
         """
-        Comando de prefijo: !zkill
-        Fuerza una comprobación inmediata sin esperar el próximo ciclo de 1 minuto.
-        Útil para depurar o para que un mod verifique que el sistema funciona.
+        Slash command: /zkill
+        Fuerza una comprobación inmediata de killmails de la corporación.
         """
-        await ctx.send("Buscando killmails recientes...")
+        await interaction.response.defer()
         await self.check_kills()
-        await ctx.send("Búsqueda completada.")
+        await interaction.followup.send("Búsqueda completada.")
 
 
 async def setup(bot):

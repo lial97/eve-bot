@@ -2,6 +2,7 @@ import random
 from datetime import datetime, timedelta
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 from database import Prestige, SessionLocal
@@ -65,81 +66,70 @@ class PrestigeCog(commands.Cog):
                 record.last_message_at = now
                 session.commit()
 
-    @commands.command(name="prestigiodown")
-    @commands.has_permissions(administrator=True)
-    async def prestigiodown(self, ctx: commands.Context, member: discord.Member, *, reason: str = "Falta de conducta"):
+    @app_commands.command(name="prestigiodown", description="Penaliza a un usuario y aplica prestigio negativo (solo administradores)")
+    @app_commands.default_permissions(administrator=True)
+    async def prestigiodown(self, interaction: discord.Interaction, member: discord.Member, *, reason: str = "Falta de conducta"):
         """
-        Comando de prefijo: !prestigiodown @usuario [motivo]  (solo administradores)
-        Aplica una penalización aleatoria entre -0.1 y -3.0 puntos.
-        El valor aleatorio añade incertidumbre para que el sistema sea menos predecible.
-        Si los puntos llegan a BAN_THRESHOLD (-10), ejecuta el ban automáticamente.
-        Ejemplo: !prestigiodown @usuario Lenguaje inapropiado en el canal general
+        Slash command: /prestigiodown @usuario [motivo]
+        Aplica una penalización de prestigio y puede banear si el total cruza el umbral.
         """
         with SessionLocal() as session:
-            record = self._get_prestige_record(session, ctx.guild.id, member.id)
+            record = self._get_prestige_record(session, interaction.guild.id, member.id)
 
-            # Penalización aleatoria negativa (el signo negativo ya está en el rango)
             penalty = round(random.uniform(-3.0, -0.1), 2)
             record.points = round(record.points + penalty, 2)
             session.commit()
 
-            await ctx.send(
+            await interaction.response.send_message(
                 f"{member.mention} ha perdido {penalty} puntos de prestigio. Total: {record.points:.2f}. Razón: {reason}"
             )
 
-            # Verificamos si el usuario cruzó el umbral de ban después de aplicar la penalización
             if record.points <= self.BAN_THRESHOLD:
-                await ctx.send(
+                await interaction.followup.send(
                     f"{member.mention} ha alcanzado {record.points:.2f} puntos y será expulsado según la regla de prestigio."
                 )
                 try:
-                    await ctx.guild.ban(member, reason="Prestigio -10 o menor")
+                    await interaction.guild.ban(member, reason="Prestigio -10 o menor")
                 except discord.Forbidden:
-                    # Puede fallar si el miembro tiene un rol más alto que el bot
-                    await ctx.send("No tengo permisos para banear a ese usuario.")
+                    await interaction.followup.send("No tengo permisos para banear a ese usuario.")
 
-    @commands.command(name="prestigio")
-    async def prestigio(self, ctx: commands.Context, member: discord.Member = None):
+    @app_commands.command(name="prestigio", description="Muestra los puntos de prestigio de un usuario")
+    async def prestigio(self, interaction: discord.Interaction, member: discord.Member | None = None):
         """
-        Comando de prefijo: !prestigio [@usuario]
-        Sin argumento: muestra los puntos del propio autor del comando.
-        Con argumento: muestra los puntos del usuario mencionado.
-        Cualquier miembro puede consultar el prestigio de cualquier otro.
+        Slash command: /prestigio [@usuario]
+        Muestra el prestigio del usuario mencionado o del invocador si no se especifica.
         """
-        target = member or ctx.author  # Si no se menciona a nadie, se consulta a uno mismo
+        target = member or interaction.user
         with SessionLocal() as session:
-            record = self._get_prestige_record(session, ctx.guild.id, target.id)
-            await ctx.send(f"{target.mention} tiene {record.points:.2f} puntos de prestigio.")
+            record = self._get_prestige_record(session, interaction.guild.id, target.id)
+            await interaction.response.send_message(f"{target.mention} tiene {record.points:.2f} puntos de prestigio.")
 
-    @commands.command(name="rankprestigio")
-    async def rankprestigio(self, ctx: commands.Context):
+    @app_commands.command(name="rankprestigio", description="Muestra el ranking de prestigio top 10")
+    async def rankprestigio(self, interaction: discord.Interaction):
         """
-        Comando de prefijo: !rankprestigio
-        Muestra el top 10 de miembros con más puntos de prestigio en el servidor.
-        Si un usuario ya no está en el servidor, muestra su ID en lugar del nombre.
-        Ordenado de mayor a menor puntuación.
+        Slash command: /rankprestigio
+        Devuelve el top 10 de prestigio en el servidor.
         """
         with SessionLocal() as session:
             records = (
                 session.query(Prestige)
-                .filter_by(guild_id=ctx.guild.id)
-                .order_by(Prestige.points.desc())  # Mayor puntaje primero
+                .filter_by(guild_id=interaction.guild.id)
+                .order_by(Prestige.points.desc())
                 .limit(10)
                 .all()
             )
 
         if not records:
-            await ctx.send("No hay datos de prestigio todavía.")
+            await interaction.response.send_message("No hay datos de prestigio todavía.", ephemeral=True)
             return
 
         description = []
         for rank, record in enumerate(records, start=1):
-            member = ctx.guild.get_member(record.user_id)
-            # get_member() retorna None si el usuario abandonó el servidor
+            member = interaction.guild.get_member(record.user_id)
             name = member.display_name if member else f"Usuario ID {record.user_id}"
             description.append(f"**{rank}.** {name} — {record.points:.2f}")
 
-        await ctx.send("\n".join(description))
+        await interaction.response.send_message("\n".join(description))
 
 
 async def setup(bot):

@@ -1,4 +1,5 @@
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 from config import ANTHROPIC_API_KEY
@@ -68,28 +69,31 @@ class FitAdvisor(commands.Cog):
         except Exception:
             return None
 
-    @commands.command(name="fit")
-    async def fit(self, ctx: commands.Context, ship_type: str, *, activity: str):
+    @app_commands.command(name="fit", description="Asesora sobre fits para una nave y actividad")
+    @app_commands.describe(ship_type="Nombre de la nave", activity="Actividad para el fit")
+    async def fit(self, interaction: discord.Interaction, ship_type: str, *, activity: str):
         """
-        Comando: !fit [nave] [actividad]
-        Ejemplos:
-          !fit Raven misiones_nivel_4
-          !fit Rifter pvp_lowsec
-        ship_type es una sola palabra; activity captura el resto del texto con `*`.
-        Requiere ANTHROPIC_API_KEY en el .env y el paquete anthropic instalado.
+        Slash command: /fit <ship_type> <activity>
+        Pide a Anthropic un fit para la nave y la actividad indicada.
         """
         if ANTHROPIC_API_KEY is None:
-            await ctx.send("No está configurada la API key de Anthropic para el asesor de fit.")
+            await interaction.response.send_message(
+                "No está configurada la API key de Anthropic para el asesor de fit.",
+                ephemeral=True,
+            )
             return
 
         if Anthropic is None:
-            await ctx.send("Falta la librería de Anthropic en el entorno. Instala el paquete `anthropic`.")
+            await interaction.response.send_message(
+                "Falta la librería de Anthropic en el entorno. Instala el paquete `anthropic`.",
+                ephemeral=True,
+            )
             return
 
-        await ctx.send(f"Consultando fit de {ship_type} para {activity}...")
+        await interaction.response.defer()
         fit_text = await self._request_fit(ship_type, activity)
         if not fit_text:
-            await ctx.send("No se pudo generar el fit en este momento. Intenta de nuevo más tarde.")
+            await interaction.followup.send("No se pudo generar el fit en este momento. Intenta de nuevo más tarde.")
             return
 
         embed = discord.Embed(
@@ -97,7 +101,7 @@ class FitAdvisor(commands.Cog):
             description=fit_text,
             color=discord.Color.purple(),
         )
-        await ctx.send(embed=embed)
+        await interaction.followup.send(embed=embed)
 
 
 async def setup(bot):

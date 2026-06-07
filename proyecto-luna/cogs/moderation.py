@@ -2,6 +2,7 @@ import re
 from datetime import datetime, timedelta
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 from config import NEW_ACCOUNT_DAYS
@@ -155,79 +156,73 @@ class Moderation(commands.Cog):
 
             await self._report(message, "Contenido sospechoso o spam detectado")
 
-    @commands.command(name="verify")
-    @commands.has_permissions(administrator=True)
-    async def verify(self, ctx: commands.Context, member: discord.Member):
+    @app_commands.command(name="verify", description="Marca un usuario como verificado (solo administradores)")
+    @app_commands.default_permissions(administrator=True)
+    async def verify(self, interaction: discord.Interaction, member: discord.Member):
         """
-        Comando: !verify @usuario (solo administradores)
-        Asigna role_verified y quita role_not_verified al mismo tiempo.
-        Los dos roles se gestionan juntos para evitar que un miembro quede en estado
-        inconsistente (ej. con los dos roles a la vez).
+        Slash command: /verify @usuario
+        Marca al miembro como verificado y elimina el rol de no verificado.
         """
-        config = get_or_create_guild_config(ctx.guild.id)
+        config = get_or_create_guild_config(interaction.guild.id)
         if config.role_verified is None:
-            await ctx.send("No se ha configurado el rol de verificado.")
+            await interaction.response.send_message("No se ha configurado el rol de verificado.", ephemeral=True)
             return
 
-        role_verified = ctx.guild.get_role(config.role_verified)
+        role_verified = interaction.guild.get_role(config.role_verified)
         if role_verified is None:
-            await ctx.send("El rol de verificado no existe en este servidor.")
+            await interaction.response.send_message("El rol de verificado no existe en este servidor.", ephemeral=True)
             return
 
         await member.add_roles(role_verified, reason="Usuario verificado por staff")
 
-        # Quitamos el rol de pendiente si existe (limpieza de estado)
         if config.role_not_verified is not None:
-            role_pending = ctx.guild.get_role(config.role_not_verified)
+            role_pending = interaction.guild.get_role(config.role_not_verified)
             if role_pending is not None:
                 await member.remove_roles(role_pending, reason="Usuario verificado por staff")
 
-        await ctx.send(f"{member.mention} ha sido marcado como verificado.")
+        await interaction.response.send_message(f"{member.mention} ha sido marcado como verificado.")
 
-    @commands.command(name="unverify")
-    @commands.has_permissions(administrator=True)
-    async def unverify(self, ctx: commands.Context, member: discord.Member):
+    @app_commands.command(name="unverify", description="Quita verificación a un usuario (solo administradores)")
+    @app_commands.default_permissions(administrator=True)
+    async def unverify(self, interaction: discord.Interaction, member: discord.Member):
         """
-        Comando: !unverify @usuario (solo administradores)
-        Revierte la verificación: quita role_verified y asigna role_not_verified.
-        Útil cuando se detecta una cuenta comprometida o un usuario que incumple las reglas.
+        Slash command: /unverify @usuario
+        Marca al miembro como no verificado y quita el rol de verificado.
         """
-        config = get_or_create_guild_config(ctx.guild.id)
+        config = get_or_create_guild_config(interaction.guild.id)
         if config.role_not_verified is None:
-            await ctx.send("No se ha configurado el rol de no verificado.")
+            await interaction.response.send_message("No se ha configurado el rol de no verificado.", ephemeral=True)
             return
 
-        role_pending = ctx.guild.get_role(config.role_not_verified)
+        role_pending = interaction.guild.get_role(config.role_not_verified)
         if role_pending is None:
-            await ctx.send("El rol de no verificado no existe en este servidor.")
+            await interaction.response.send_message("El rol de no verificado no existe en este servidor.", ephemeral=True)
             return
 
         await member.add_roles(role_pending, reason="Usuario marcado como no verificado")
         if config.role_verified is not None:
-            role_verified = ctx.guild.get_role(config.role_verified)
+            role_verified = interaction.guild.get_role(config.role_verified)
             if role_verified is not None:
                 await member.remove_roles(role_verified, reason="Usuario desverificado")
 
-        await ctx.send(f"{member.mention} ha sido marcado como no verificado.")
+        await interaction.response.send_message(f"{member.mention} ha sido marcado como no verificado.")
 
-    @commands.command(name="warn")
-    @commands.has_permissions(kick_members=True)
-    async def warn(self, ctx: commands.Context, member: discord.Member, *, reason: str = "Sin razón proporcionada"):
+    @app_commands.command(name="warn", description="Envía una advertencia a un usuario (moderadores)")
+    @app_commands.default_permissions(kick_members=True)
+    @app_commands.describe(reason="Razón de la advertencia")
+    async def warn(self, interaction: discord.Interaction, member: discord.Member, *, reason: str = "Sin razón proporcionada"):
         """
-        Comando: !warn @usuario [motivo] (moderadores con permiso kick_members)
-        Registra una advertencia formal en el canal de logs de moderación.
-        Las advertencias no se guardan en DB — son solo notificaciones de canal.
-        Si se necesita historial de advertencias, habría que añadir un modelo WarnLog a database.py.
+        Slash command: /warn @usuario [motivo]
+        Envía una advertencia al canal de moderación configurado o al canal actual.
         """
-        config = get_or_create_guild_config(ctx.guild.id)
+        config = get_or_create_guild_config(interaction.guild.id)
         if config.mod_logs_channel is None:
-            # Fallback: si no hay canal de logs, mostramos la advertencia en el canal actual
-            await ctx.send(f"Advertencia: {member.mention} — {reason}")
+            await interaction.response.send_message(f"Advertencia: {member.mention} — {reason}")
             return
 
         mod_channel = self.bot.get_channel(config.mod_logs_channel)
         if mod_channel is None:
-            await ctx.send("No se encontró el canal de moderación configurado.")
+            await interaction.response.send_message("No se encontró el canal de moderación configurado.", ephemeral=True)
             return
 
         embed = discord.Embed(
@@ -237,10 +232,10 @@ class Moderation(commands.Cog):
             timestamp=datetime.utcnow(),
         )
         embed.add_field(name="Usuario", value=member.mention, inline=True)
-        embed.add_field(name="Moderador", value=ctx.author.mention, inline=True)
+        embed.add_field(name="Moderador", value=interaction.user.mention, inline=True)
 
         await mod_channel.send(embed=embed)
-        await ctx.send(f"Advertencia enviada para {member.mention}.")
+        await interaction.response.send_message(f"Advertencia enviada para {member.mention}.")
 
 
 async def setup(bot):

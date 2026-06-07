@@ -20,8 +20,9 @@ intents = discord.Intents.default()
 intents.members = True
 intents.message_content = True
 
-# Prefijo "!" para comandos de texto; el árbol (tree) maneja los comandos slash "/"
-bot = commands.Bot(command_prefix="!", intents=intents)
+# El bot seguirá usando intents de mensaje solo para listeners específicos.
+# La lógica de comandos legacy con prefijo se migrará a Slash Commands.
+bot = commands.Bot(command_prefix=None, intents=intents)
 
 
 @bot.event

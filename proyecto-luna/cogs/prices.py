@@ -1,4 +1,5 @@
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 from config import EVE_REGION_JITA
@@ -47,32 +48,24 @@ class Prices(commands.Cog):
         average = sum(prices) / len(prices)
         return {"best": best, "average": average, "count": len(prices)}
 
-    @commands.command(name="precio")
-    async def precio(self, ctx: commands.Context, *, item_name: str):
+    @app_commands.command(name="precio", description="Busca el precio de un item en EVE Online")
+    @app_commands.describe(item_name="Nombre del item a buscar en EVE")
+    async def precio(self, interaction: discord.Interaction, *, item_name: str):
         """
-        Comando de prefijo: !precio [nombre del item]
-        Ejemplos:
-          !precio Tritanium
-          !precio Caldari Navy Raven
-          !precio Large Shield Extender II
-        El nombre se pasa completo gracias a `*` en el parámetro (captura todo el texto).
-        Si el nombre no coincide exactamente con ESI, el bot avisa que no encontró el item.
+        Slash command: /precio <item_name>
+        Busca el item en EVE, consulta el mercado y muestra precios en un embed.
         """
-        await ctx.send(f"Buscando precio para **{item_name}**...")
-
+        await interaction.response.defer()
         item = await self.find_item_type(item_name)
         if item is None:
-            await ctx.send("No encontré ese ítem en EVE.")
+            await interaction.followup.send("No encontré ese ítem en EVE.")
             return
 
-        # Consultamos compra y venta en paralelo conceptualmente, pero ESI no
-        # soporta batching, así que son dos requests secuenciales.
         buy_orders = await fetch_market_orders(item["type_id"], EVE_REGION_JITA, "buy")
         sell_orders = await fetch_market_orders(item["type_id"], EVE_REGION_JITA, "sell")
 
-        # Si cualquiera de las dos consultas falla (rate limit, ESI caído), abortamos
         if buy_orders is None or sell_orders is None:
-            await ctx.send("No pude obtener datos de mercado de EVE en este momento.")
+            await interaction.followup.send("No pude obtener datos de mercado de EVE en este momento.")
             return
 
         buy_summary = self.summarize_orders(buy_orders, "buy")
@@ -86,10 +79,9 @@ class Prices(commands.Cog):
         embed.add_field(name="Promedio compra", value=format_isk(buy_summary["average"]), inline=True)
         embed.add_field(name="Mejor venta (Jita)", value=format_isk(sell_summary["best"]), inline=True)
         embed.add_field(name="Promedio venta", value=format_isk(sell_summary["average"]), inline=True)
-        # El footer muestra cuántas órdenes se analizaron como referencia de confiabilidad
         embed.set_footer(text=f"Órdenes analizadas: compra {buy_summary['count']}, venta {sell_summary['count']}")
 
-        await ctx.send(embed=embed)
+        await interaction.followup.send(embed=embed)
 
 
 async def setup(bot):

@@ -1,5 +1,8 @@
 import aiohttp
+import logging
 from urllib.parse import quote_plus
+
+logger = logging.getLogger(__name__)
 
 # URL base de la API oficial de EVE Online (ESI = EVE Swagger Interface)
 # Documentación completa: https://esi.evetech.net/ui/
@@ -21,6 +24,14 @@ async def fetch_json(url: str, params: dict | None = None) -> dict | list | None
     async with aiohttp.ClientSession() as session:
         async with session.get(url, params=params, timeout=20) as response:
             if response.status != 200:
+                body = await response.text()
+                logger.warning(
+                    "EVE API request failed: %s %s status=%s response=%s",
+                    url,
+                    params,
+                    response.status,
+                    body[:200],
+                )
                 return None
             return await response.json()
 
