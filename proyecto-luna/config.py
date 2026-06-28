@@ -3,10 +3,9 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Carga las variables del archivo .env ubicado en la raíz del proyecto.
-# Si una variable no está en .env, os.getenv() retorna el valor por defecto indicado.
-# NUNCA pongas valores secretos hardcodeados aquí; todo va en .env.
-load_dotenv()
+# Carga el .env desde la carpeta donde está config.py (proyecto-luna/).
+# Usar la ruta absoluta evita que falle si el bot se ejecuta desde otro directorio.
+load_dotenv(Path(__file__).parent / ".env")
 
 # ----------------------------------------------------------------
 #  DISCORD

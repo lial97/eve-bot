@@ -1,4 +1,2 @@
-error repoduccion de muscia
-# la primera vex que se pide un cancion marca error 
-pero si es tomada la cancion si pides un nueva cancion
-7
+# Poner bugs del bot
+

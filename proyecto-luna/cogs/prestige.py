@@ -14,7 +14,7 @@ class PrestigeCog(commands.Cog):
     Reglas del sistema (según el plan de desarrollo):
       - Todos empiezan en 0.0 puntos.
       - Sube +0.1 por mensaje, máximo una vez por minuto (evita farming).
-      - Baja entre -0.1 y -3.0 puntos con !prestigiodown (valor aleatorio).
+      - Baja entre -0.1 y -3.0 puntos con /prestigiodown (valor aleatorio).
       - Si los puntos llegan a -10 o menos, el bot banea automáticamente al miembro.
     Los puntos persisten en la tabla 'prestige' de SQLite (ver database.py).
     """

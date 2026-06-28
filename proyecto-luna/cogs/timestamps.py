@@ -10,7 +10,7 @@ class Timestamps(commands.Cog):
     Cog para generar timestamps de Discord a partir de una fecha o Unix timestamp.
     Discord renderiza los timestamps automáticamente en la zona horaria de cada usuario,
     lo que los hace ideales para anunciar eventos del servidor o fleets de EVE.
-    Uso: !timestamp / !ts [fecha]
+    Uso: /timestamp [fecha]
     """
 
     def __init__(self, bot):

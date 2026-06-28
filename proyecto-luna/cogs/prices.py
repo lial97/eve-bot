@@ -10,7 +10,7 @@ from utils.helpers import format_isk
 class Prices(commands.Cog):
     """
     Cog para consultar precios de mercado en EVE Online usando la API ESI.
-    Flujo del comando !precio:
+    Flujo del comando /precio:
       1. Convierte el nombre del item a un type_id con search_item_type()
       2. Descarga órdenes de compra y venta desde ESI para la región Jita
       3. Calcula el mejor precio y la media, y lo muestra en un embed

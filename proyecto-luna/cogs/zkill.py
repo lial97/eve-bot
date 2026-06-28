@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime
 from typing import Any
 
@@ -28,12 +29,10 @@ class Zkill(commands.Cog):
         if not self.check_kills.is_running():
             self.check_kills.start()
 
-    @tasks.loop(minutes=1, wait_first=True)
+    @tasks.loop(minutes=1)
     async def check_kills(self):
         """
         Tarea que corre cada 1 minuto y publica killmails nuevos en cada servidor.
-        wait_first=True hace que espere 1 minuto antes de la primera ejecución,
-        evitando spam al arrancar el bot.
         El intervalo de 1 minuto respeta el rate limit de zKillboard.
         """
         # Si EVE_CORP_ID no está configurado en .env, no hay nada que consultar
@@ -75,6 +74,13 @@ class Zkill(commands.Cog):
 
         # Actualizamos el marcador al kill más reciente de esta tanda
         self.last_kill_id = max((kill.get("killmail_id") for kill in kills), default=self.last_kill_id)
+
+    @check_kills.before_loop
+    async def before_check_kills(self):
+        # Espera hasta que el bot esté listo y luego 60 s antes de la primera ejecución.
+        # Equivale al wait_first=True eliminado en discord.py 2.4+
+        await self.bot.wait_until_ready()
+        await asyncio.sleep(60)
 
     async def publish_kill(self, channel: discord.TextChannel, kill: dict[str, Any]) -> None:
         """
