@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 
@@ -9,7 +10,7 @@ class Timestamps(commands.Cog):
     Cog para generar timestamps de Discord a partir de una fecha o Unix timestamp.
     Discord renderiza los timestamps automáticamente en la zona horaria de cada usuario,
     lo que los hace ideales para anunciar eventos del servidor o fleets de EVE.
-    Uso: !timestamp / !ts [fecha]
+    Uso: /timestamp [fecha]
     """
 
     def __init__(self, bot):
@@ -63,25 +64,21 @@ class Timestamps(commands.Cog):
         except ValueError:
             return None
 
-    @commands.command(name="timestamp", aliases=["ts"])
-    async def timestamp(self, ctx: commands.Context, *, date_text: str = None):
+    @app_commands.command(name="timestamp", description="Genera un timestamp legible para Discord")
+    @app_commands.describe(date_text="Fecha (ISO, Unix o texto). Si se omite, usa ahora mismo")
+    async def timestamp(self, interaction: discord.Interaction, date_text: str | None = None):
         """
-        Comando de prefijo: !timestamp [fecha] / !ts [fecha]
-        Sin argumento: genera los timestamps para el momento actual.
-        Con argumento: genera los timestamps para la fecha indicada.
-        Ejemplos:
-          !ts                        → ahora mismo
-          !ts 2026-05-28 20:00       → fecha en formato ISO
-          !ts 1748390400             → Unix timestamp directo
+        Slash command: /timestamp [date_text]
+        Conserva la misma funcionalidad que el comando legacy (!timestamp).
         """
-        # Sin argumento usamos la hora actual en UTC
         if date_text is None:
             dt = datetime.now(timezone.utc)
         else:
             dt = self._parse_text(date_text)
             if dt is None:
-                await ctx.send(
-                    "No pude interpretar la fecha. Usa un formato ISO como `2026-05-28 20:00` o un timestamp Unix."
+                await interaction.response.send_message(
+                    "No pude interpretar la fecha. Usa un formato ISO como `2026-05-28 20:00` o un timestamp Unix.",
+                    ephemeral=True,
                 )
                 return
 
@@ -91,7 +88,7 @@ class Timestamps(commands.Cog):
             description=content,
             color=discord.Color.green(),
         )
-        await ctx.send(embed=embed)
+        await interaction.response.send_message(embed=embed)
 
 
 async def setup(bot):

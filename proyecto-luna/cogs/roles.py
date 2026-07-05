@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 
 import discord
+from discord import app_commands
 from discord.ext import commands, tasks
 
 from config import INACTIVITY_DAYS
@@ -126,17 +127,16 @@ class Roles(commands.Cog):
         # Sin esto el loop arrancaría antes de que guild.members esté disponible.
         await self.bot.wait_until_ready()
 
-    @commands.command(name="inactividad")
-    @commands.has_permissions(administrator=True)
-    async def inactivity(self, ctx: commands.Context):
+    @app_commands.command(name="inactividad", description="Forza la revisión de inactividad manualmente")
+    @app_commands.default_permissions(administrator=True)
+    async def inactivity(self, interaction: discord.Interaction):
         """
-        Comando de prefijo: !inactividad (solo administradores)
-        Fuerza la revisión de inactividad sin esperar al ciclo de 24 horas.
-        Útil para probar la configuración o aplicar cambios inmediatamente.
+        Slash command: /inactividad
+        Ejecuta inmediatamente la revisión de inactividad del servidor.
         """
-        await ctx.send("Verificando inactividad en segundo plano. Esto puede tardar unos segundos.")
+        await interaction.response.defer(ephemeral=True)
         await self.check_inactivity()
-        await ctx.send("Revisión de inactividad completada.")
+        await interaction.followup.send("Revisión de inactividad completada.")
 
 
 async def setup(bot):

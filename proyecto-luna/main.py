@@ -1,9 +1,15 @@
 import asyncio
 import json
 import logging
+from pathlib import Path
 
 import discord
 from discord.ext import commands
+
+# BASE_DIR apunta siempre a la carpeta donde está este archivo (proyecto-luna/).
+# Usar rutas absolutas derivadas de BASE_DIR evita errores cuando el bot se
+# ejecuta desde un directorio diferente (ej: python proyecto-luna/main.py).
+BASE_DIR = Path(__file__).parent
 
 # config.py centraliza todos los IDs de canales, roles y el token del bot
 from config import DISCORD_TOKEN, MODULE_EXTENSIONS
@@ -20,8 +26,10 @@ intents = discord.Intents.default()
 intents.members = True
 intents.message_content = True
 
-# Prefijo "!" para comandos de texto; el árbol (tree) maneja los comandos slash "/"
-bot = commands.Bot(command_prefix="!", intents=intents)
+# El bot usa únicamente slash commands (/comando).
+# commands.when_mentioned permite invocar el bot mencionándolo, pero no
+# activa ningún prefijo de texto (no hay comandos con "!").
+bot = commands.Bot(command_prefix=commands.when_mentioned, intents=intents)
 
 
 @bot.event
@@ -29,8 +37,8 @@ async def on_ready():
     """Se ejecuta una sola vez cuando el bot se conecta a Discord."""
     logging.info("Bot conectado como %s", bot.user)
     try:
-        # tree.sync() registra los comandos slash en Discord
-        # Puede tardar hasta 1 hora en propagarse globalmente la primera vez
+        # tree.sync() registra los slash commands en Discord.
+        # Puede tardar hasta 1 hora en propagarse globalmente la primera vez.
         await bot.tree.sync()
         logging.info("Slash commands sincronizados correctamente.")
     except Exception as error:
@@ -40,18 +48,20 @@ async def on_ready():
 async def main():
     """Punto de entrada: inicializa DB, carga módulos activos y arranca el bot."""
 
-    # Crea las tablas en SQLite si no existen todavía
-    # Si la DB ya existe, init_db() no la sobreescribe
+    # Crea las tablas en SQLite si no existen todavía.
+    # Si la DB ya existe, init_db() no la sobreescribe.
     init_db()
 
-    # modules.json define qué módulos están activos sin tocar el código
-    # Para activar/desactivar un módulo: cambia "enabled" en ese archivo
+    # modules.json define qué módulos están activos sin tocar el código.
+    # Ruta absoluta: funciona sin importar desde qué directorio se ejecute el bot.
+    modules_path = BASE_DIR / "modules.json"
     try:
-        with open("modules.json", encoding="utf-8") as modules_file:
+        with open(modules_path, encoding="utf-8") as modules_file:
             modules = json.load(modules_file).get("modules", {})
     except FileNotFoundError:
-        # Si falta el archivo el bot arranca igual, sin ningún módulo
-        logging.error("No se encontró el archivo modules.json")
+        # Si falta el archivo el bot arranca sin módulos.
+        # Crea modules.json en proyecto-luna/ para activarlos.
+        logging.error("No se encontró modules.json en %s", modules_path)
         modules = {}
 
     for module_name, module_config in modules.items():

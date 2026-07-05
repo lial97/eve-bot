@@ -29,7 +29,7 @@
       "category": "entretenimiento"
     },
     "zkill": {
-      "enabled": false,
+      "enabled": true,
       "category": "eve_online"
     },
     "prices": {

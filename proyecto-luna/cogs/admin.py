@@ -171,107 +171,6 @@ class Admin(commands.Cog):
         return None
 
     # -------------------------------------------------------------------------
-    # Comandos de prefijo (legacy)
-    # -------------------------------------------------------------------------
-
-    @commands.command(name="modulos")
-    async def modulos(self, ctx: commands.Context):
-        """!modulos — lista todos los módulos y si están activos o no. Cualquier miembro puede usarlo."""
-        modules = self._load_modules()
-        embed = discord.Embed(title="Estado de los módulos", color=discord.Color.blurple())
-        for module_name, module_data in modules.items():
-            enabled = module_data.get("enabled", False)
-            description = module_data.get("category", "sin categoría")
-            embed.add_field(
-                name=module_name,
-                value=f"{'✅ Activo' if enabled else '❌ Inactivo'} — {description}",
-                inline=False,
-            )
-        await ctx.send(embed=embed)
-
-    @commands.command(name="recargar")
-    @commands.has_permissions(administrator=True)
-    async def recargar(self, ctx: commands.Context, module_name: str):
-        """
-        !recargar [módulo] — recarga el cog en caliente sin reiniciar el bot.
-        Útil para aplicar cambios de código sin downtime.
-        El nombre del módulo debe estar en MODULE_EXTENSIONS (config.py).
-        """
-        if module_name not in MODULE_EXTENSIONS:
-            await ctx.send(f"No existe el módulo `{module_name}`.")
-            return
-
-        extension_path = MODULE_EXTENSIONS[module_name]
-        try:
-            await self.bot.reload_extension(extension_path)
-            await ctx.send(f"Módulo `{module_name}` recargado correctamente.")
-        except Exception as error:
-            await ctx.send(f"Error recargando `{module_name}`: {error}")
-
-    @commands.command(name="togglemodulo")
-    @commands.has_permissions(administrator=True)
-    async def togglemodulo(self, ctx: commands.Context, module_name: str):
-        """
-        !togglemodulo [módulo] — invierte el estado enabled/disabled en modules.json.
-        NOTA: el cambio solo se aplica en el próximo reinicio del bot, no en caliente.
-        Para aplicarlo inmediatamente, usar también !recargar.
-        """
-        modules = self._load_modules()
-        normalized = self._normalize_module_name(module_name, modules)
-        if normalized is None:
-            await ctx.send(f"No existe el módulo `{module_name}` en modules.json.")
-            return
-
-        modules[normalized]["enabled"] = not modules[normalized].get("enabled", False)
-        self._write_modules(modules)
-        estado = "activado" if modules[normalized]["enabled"] else "desactivado"
-        await ctx.send(f"Módulo `{normalized}` {estado}. Reinicia el bot para aplicar el cambio.")
-
-    @commands.command(name="config")
-    @commands.has_permissions(administrator=True)
-    async def config_command(self, ctx: commands.Context, category: str = None, key: str = None, value: str = None):
-        """
-        !config — comando de administración multipropósito.
-        Sin argumentos: muestra la configuración actual.
-        !config channel <tipo> <id>  → configura un canal (o abre UI de selección si se omite el id)
-        !config role <tipo> <id>     → configura un rol
-        !config module <módulo> enable|disable
-        """
-        if category is None:
-            await self._show_config(ctx)
-            return
-
-        category = category.lower()
-        if category == "module":
-            await self._set_module(ctx, key, value)
-            return
-
-        if category not in {"channel", "role"}:
-            await ctx.send(
-                "Uso: `!config`, `!config channel <tipo> <id>`, `!config role <tipo> <id>` o `!config module <módulo> enable|disable`."
-            )
-            return
-
-        # Si se llama !config channel sin argumentos extra, abre la UI interactiva
-        if category == "channel" and (key is None and value is None):
-            view = ChannelSelectView(self)
-            embed = discord.Embed(
-                title="Configurar canal",
-                description="Selecciona el tipo de canal que quieres configurar, y después elige el canal del servidor.",
-                color=discord.Color.blurple(),
-            )
-            await ctx.send(embed=embed, view=view)
-            return
-
-        if key is None or value is None:
-            await ctx.send(
-                "Uso: `!config channel <tipo> <id>` o `!config role <tipo> <id>`."
-            )
-            return
-
-        await self._set_setting(ctx, category, key, value)
-
-    # -------------------------------------------------------------------------
     # Slash commands: ayuda y estado
     # -------------------------------------------------------------------------
 
@@ -279,7 +178,7 @@ class Admin(commands.Cog):
         """
         Lógica compartida entre /help y /ayuda.
         Sin argumento: embed general con todos los comandos agrupados por categoría.
-        Con argumento: busca el comando en el árbol de prefijo y muestra su firma y descripción.
+        Con argumento: busca un comando slash por nombre y muestra su descripción.
         """
         if command_name is None:
             embed = discord.Embed(title="Ayuda del bot", color=discord.Color.green())
@@ -291,12 +190,13 @@ class Admin(commands.Cog):
             await interaction.response.send_message(embed=embed)
             return
 
-        # bot.get_command busca en comandos de prefijo (no slash); actualizar si se migra todo a slash
-        cmd = self.bot.get_command(command_name)
-        if cmd is not None:
-            embed = discord.Embed(title=f"Ayuda: {cmd.name}", color=discord.Color.blue())
-            embed.add_field(name="Uso", value=f"!{cmd.qualified_name} {cmd.signature}" if cmd.signature else f"!{cmd.qualified_name}", inline=False)
-            embed.add_field(name="Descripción", value=cmd.help or "Sin descripción", inline=False)
+        # Buscamos el comando en el árbol de slash commands del bot
+        command = self.bot.tree.get_command(command_name, guild=None)
+        if command is not None:
+            embed = discord.Embed(title=f"Ayuda: {command.name}", color=discord.Color.blue())
+            signature = " ".join(f"<{param.name}>" for param in command.parameters)
+            embed.add_field(name="Uso", value=f"/{command.name} {signature}".strip(), inline=False)
+            embed.add_field(name="Descripción", value=command.description or "Sin descripción", inline=False)
             await interaction.response.send_message(embed=embed)
             return
 

@@ -1,7 +1,9 @@
+import asyncio
 from datetime import datetime
 from typing import Any
 
 import discord
+from discord import app_commands
 from discord.ext import commands, tasks
 
 from config import EVE_CORP_ID
@@ -27,12 +29,10 @@ class Zkill(commands.Cog):
         if not self.check_kills.is_running():
             self.check_kills.start()
 
-    @tasks.loop(minutes=1, wait_first=True)
+    @tasks.loop(minutes=1)
     async def check_kills(self):
         """
         Tarea que corre cada 1 minuto y publica killmails nuevos en cada servidor.
-        wait_first=True hace que espere 1 minuto antes de la primera ejecución,
-        evitando spam al arrancar el bot.
         El intervalo de 1 minuto respeta el rate limit de zKillboard.
         """
         # Si EVE_CORP_ID no está configurado en .env, no hay nada que consultar
@@ -75,6 +75,13 @@ class Zkill(commands.Cog):
         # Actualizamos el marcador al kill más reciente de esta tanda
         self.last_kill_id = max((kill.get("killmail_id") for kill in kills), default=self.last_kill_id)
 
+    @check_kills.before_loop
+    async def before_check_kills(self):
+        # Espera hasta que el bot esté listo y luego 60 s antes de la primera ejecución.
+        # Equivale al wait_first=True eliminado en discord.py 2.4+
+        await self.bot.wait_until_ready()
+        await asyncio.sleep(60)
+
     async def publish_kill(self, channel: discord.TextChannel, kill: dict[str, Any]) -> None:
         """
         Construye el embed con los datos del killmail y lo envía al canal.
@@ -106,16 +113,15 @@ class Zkill(commands.Cog):
 
         await channel.send(embed=embed)
 
-    @commands.command(name="zkill")
-    async def manual_zkill(self, ctx: commands.Context):
+    @app_commands.command(name="zkill", description="Forzar comprobación manual de killmails")
+    async def manual_zkill(self, interaction: discord.Interaction):
         """
-        Comando de prefijo: !zkill
-        Fuerza una comprobación inmediata sin esperar el próximo ciclo de 1 minuto.
-        Útil para depurar o para que un mod verifique que el sistema funciona.
+        Slash command: /zkill
+        Fuerza una comprobación inmediata de killmails de la corporación.
         """
-        await ctx.send("Buscando killmails recientes...")
+        await interaction.response.defer()
         await self.check_kills()
-        await ctx.send("Búsqueda completada.")
+        await interaction.followup.send("Búsqueda completada.")
 
 
 async def setup(bot):
