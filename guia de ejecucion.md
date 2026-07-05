@@ -50,34 +50,32 @@ ROLE_NEW_ACCOUNT=123456789012345678
 
 ## 4. Instalación de dependencias
 
-Desde la carpeta raíz del proyecto:
+Recomendamos usar `uv` para una instalación rápida, pero también puedes usar `venv` estándar.
 
+### Opción A: Usando uv (Recomendado)
+Desde la raíz del proyecto:
 ```bash
-cd /home/lila97/entorno-prueba/eve-bot
-python -m venv venv
-source venv/bin/activate
-python -m pip install -r proyecto-luna/requerimientos.txt
+uv sync
 ```
 
-Si el archivo `requerimientos.txt` no existe o está incompleto, instala al menos:
-
+### Opción B: Usando venv estándar
+Desde la raíz del proyecto:
 ```bash
-python -m pip install discord.py python-dotenv sqlalchemy aiohttp yt-dlp
-```
-
-Para el módulo de `fit_advisor` también instala:
-
-```bash
-python -m pip install anthropic
+python -m venv .venv
+source .venv/bin/activate
+pip install -r proyecto-luna/requerimientos.txt
 ```
 
 ## 5. Arranque del bot
 
-Desde la carpeta `proyecto-luna`:
-
+### Opción A: Con uv
 ```bash
-cd /home/lila97/entorno-prueba/eve-bot/proyecto-luna
-python main.py
+uv run python proyecto-luna/main.py
+```
+
+### Opción B: Con venv activado
+```bash
+python proyecto-luna/main.py
 ```
 
 ### Qué hace el arranque
@@ -120,20 +118,28 @@ El archivo `modules.json` controla qué `cogs` se cargan.
 
 ## 9. Troubleshooting
 
-### 9.1 Token inválido
+### 9.1 Módulo 'discord' no encontrado
+
+Si ves un error tipo `ModuleNotFoundError: No module named 'discord'`, significa que el entorno virtual no está activado o no tiene las dependencias.
+
+1. Asegúrate de estar en la raíz del proyecto (`eve-bot`).
+2. Si usas `venv`, actívalo con `source .venv/bin/activate`.
+3. Si usas `uv`, simplemente usa `uv run python proyecto-luna/main.py`.
+
+### 9.2 Token inválido
 
 Si ves `401 Unauthorized` o `Improper token has been passed.`, revisa `DISCORD_TOKEN` en `proyecto-luna/.env`.
 
-### 9.2 Módulo no cargado
+### 9.3 Módulo no cargado
 
 Revisa `modules.json` para confirmar que el módulo está `enabled: true`. Luego reinicia el bot.
 
-### 9.3 Slash commands no aparecen
+### 9.4 Slash commands no aparecen
 
 - Espera un par de minutos después de arrancar el bot.
 - Asegúrate de que no haya múltiples instancias del bot con el mismo token.
 
-### 9.4 Error de permisos
+### 9.5 Error de permisos
 
 El bot necesita permisos en Discord para:
 
@@ -142,7 +148,7 @@ El bot necesita permisos en Discord para:
 - Conectarse a voz (para `music`)
 - Gestionar roles si usas verificación/roles automáticos
 
-### 9.5 `ffmpeg` no instalado
+### 9.6 `ffmpeg` no instalado
 
 Para la reproducción de audio, `ffmpeg` debe estar disponible en el sistema.
 

@@ -128,11 +128,19 @@ class Music(commands.Cog):
         """
         author = interaction.user
         if not isinstance(author, discord.Member):
-            await interaction.response.send_message("Este comando solo funciona en servidores.", ephemeral=True)
+            msg = "Este comando solo funciona en servidores."
+            if interaction.response.is_done():
+                await interaction.followup.send(msg, ephemeral=True)
+            else:
+                await interaction.response.send_message(msg, ephemeral=True)
             return None
 
         if author.voice is None or author.voice.channel is None:
-            await interaction.response.send_message("Debes estar conectado a un canal de voz para usar este comando.", ephemeral=True)
+            msg = "Debes estar conectado a un canal de voz para usar este comando."
+            if interaction.response.is_done():
+                await interaction.followup.send(msg, ephemeral=True)
+            else:
+                await interaction.response.send_message(msg, ephemeral=True)
             return None
 
         channel = author.voice.channel
@@ -175,6 +183,9 @@ class Music(commands.Cog):
             await interaction.response.send_message("Este comando solo funciona en servidores.", ephemeral=True)
             return
 
+        # Diferimos la respuesta porque la búsqueda en YouTube puede tardar más de 3 segundos
+        await interaction.response.defer()
+
         voice_client = interaction.guild.voice_client
         if voice_client is None:
             voice_client = await self._connect_voice(interaction)
@@ -183,11 +194,11 @@ class Music(commands.Cog):
 
         info = await self._extract_info(search)
         if info is None:
-            await interaction.response.send_message("No pude encontrar la canción solicitada.", ephemeral=True)
+            await interaction.followup.send("No pude encontrar la canción solicitada.", ephemeral=True)
             return
 
         if "url" not in info:
-            await interaction.response.send_message("No se pudo obtener la URL de reproducción.", ephemeral=True)
+            await interaction.followup.send("No se pudo obtener la URL de reproducción.", ephemeral=True)
             return
 
         song = {
@@ -198,7 +209,7 @@ class Music(commands.Cog):
         queue = self._get_queue(interaction.guild.id)
         queue.append(song)
 
-        await interaction.response.send_message(f"Añadido a la cola: **{song['title']}**")
+        await interaction.followup.send(f"Añadido a la cola: **{song['title']}**")
 
         if not voice_client.is_playing():
             await self._start_playback(interaction)

@@ -1,2 +1,727 @@
 # Poner bugs del bot
+1 -  la musica [ RESUELTA ]
+
+--- ERROR EN EL CLIENTE ---
+sucede que cuando se usa el /play el bot responde
+LUNA BOT APP — 15:50
+La aplicación no ha respondido
+
+--- ERRROR CONSOLA --- INFO:discord.voice_state:Connecting to voice... 
+INFO:discord.voice_state:Starting voice handshake... (connection attempt 1) 
+INFO:discord.voice_state:Voice handshake complete. Endpoint found: 
+c-atl08-7a0d76e9.discord.media:2053 INFO:discord.voice_state:Voice connection complete. 
+ERROR:discord.app_commands.tree:Ignoring exception in command 'play' Traceback (most recent 
+call last):
+  File 
+    "/home/lila97/entorno-prueba/eve-bot/eve-bot/.venv/lib/python3.14/site-packages/discord/app_commands/commands.py", 
+    line 858, in _do_call return await self._callback(self.binding, interaction, **params) # 
+    type: ignore
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File 
+  "/home/lila97/entorno-prueba/eve-bot/eve-bot/proyecto-luna/cogs/music.py", line 201, in play
+    await interaction.response.send_message(f"Añadido a la cola: **{song['title']}**") File 
+  "/home/lila97/entorno-prueba/eve-bot/eve-bot/.venv/lib/python3.14/site-packages/discord/interactions.py", 
+  line 1085, in send_message
+    data = await adapter.create_interaction_response( 
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<6 lines>... ) ^ File 
+  "/home/lila97/entorno-prueba/eve-bot/eve-bot/.venv/lib/python3.14/site-packages/discord/webhook/async_.py", 
+  line 224, in request
+    raise NotFound(response, data) discord.errors.NotFound: 404 Not Found (error code: 10062): 
+Unknown interaction ul The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last): File 
+  "/home/lila97/entorno-prueba/eve-bot/eve-bot/.venv/lib/python3.14/site-packages/discord/app_commands/tree.py", 
+  line 1302, in _call
+    await command._invoke_with_namespace(interaction, namespace) File 
+  "/home/lila97/entorno-prueba/eve-bot/eve-bot/.venv/lib/python3.14/site-packages/discord/app_commands/commands.py", 
+  line 884, in _invoke_with_namespace
+    return await self._do_call(interaction, transformed_values) 
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File 
+    "/home/lila97/entorno-prueba/eve-bot/eve-bot/.venv/lib/python3.14/site-packages/discord/app_commands/commands.py", 
+    line 877, in _do_call raise CommandInvokeError(self, e) from e
+discord.app_commands.errors.CommandInvokeError: Command 'play' raised an exception: NotFound: 
+404 Not Found (error code: 10062): Unknown interaction
+
+
+
+
+Solo pasa la primra vez que se usa el comando de /play pero por alguna razon la segunda vez 
+que se usa el bot responde reproduciendo la primera cancion que arrojo el error y la segunda 
+cancion que se pone en cola. no es un error de la musica sino un error interno del modulo de 
+youtuve o error en la logica del funcionamiento del modulo
+
+✓ TASK RESULT in 1:14 · cost $0.089 · $4.25 remaining ───────────
+
+   Summary • Se analizó el error Unknown interaction código 10062 reportado en el comando 
+   /play del bot. • Se determinó que la causa es el tiempo de espera de 3 segundos de Discord 
+   para las interacciones, el cual se excedía debido a la búsqueda en YouTube y la conexión al 
+   canal de voz. • Se aplicó una solución técnica mediante el uso de defer() para extender el 
+   tiempo de respuesta.
+
+   Changes • Modificado proyecto-luna/cogs/music.py: • Se añadió await 
+     interaction.response.defer() al inicio del comando play para evitar el timeout. • Se 
+     actualizaron las respuestas dentro de play para usar interaction.followup.send en lugar 
+     de send_message. • Se modificó el método interno _connect_voice para detectar si una 
+     interacción ya ha sido diferida o respondida, permitiendo su uso seguro tanto en comandos 
+     rápidos como en comandos lentos.
+
+   Verification • Se verificó la lógica del código y la compatibilidad con la librería 
+   discord.py. • No se realizaron pruebas de ejecución real debido a la falta de tokens de 
+   bot, pero la solución sigue estrictamente las mejores prácticas documentadas para este tipo 
+   de errores de timeout en interacciones.
+
+   Reporte del Error • Tipo de Error: discord.errors.NotFound: 404 Not Found (error code: 
+   10062): Unknown interaction. • Qué significa: Ocurre cuando el bot intenta responder a una 
+   interacción comando de barra que ya ha expirado o no existe para Discord. • Por qué sucede: 
+   Los comandos de barra tienen un límite estricto de 3 segundos para responder. En la primera 
+   ejecución, el bot debe conectarse al canal de voz y buscar la información en YouTube vía 
+   yt-dlp, lo cual suele tardar más de 3 segundos, causando que el token de la interacción 
+   expire. • Solución: El uso de defer() le indica a Discord que el bot está procesando la 
+   solicitud y permite extender el tiempo de respuesta hasta 15 minutos.
+
+
+2 - TIMESTAMP [ RESUELTA ]
+el timestamp ya funciona adecuadamente usando campos especificos y seleccion de formato.
+
+hace un mes — relativo
+jueves, 28 de mayo de 2026, 15:00 — fecha completa
+28/5/26 — fecha corta
+15:00:00 — hora precisa
+28 de mayo de 2026 — fecha larga
+<t:111111111R>
+para que sea mas facil
+de enterde su funcionamiento y que internprete la info de cada capo. 2 lo que te devuelve es todo los formatos pero la ida es que
+cuando use /timestamp este yo le ingrese la fecha como dije antes y este calcule el tiemestamp y lo inserte en el mensaje o en el
+campo de mensajes de discord ejemeplo:
+
+hola el dia <t:111111111:(Depende que formato eligio el usuario ) > se hara una piajamada
+
+-- SOLUCION
+ Summary
+   • Se rediseñó el comando /timestamp para mejorar su usabilidad y cumplir con los requisitos de la API de Discord mediante menús y campos específicos.
+   • Se implementó una lógica de entrada estructurada que permite definir fechas y horas de forma intuitiva.
+   • Se añadió la capacidad de elegir el estilo de visualización del timestamp relativo, fecha completa, etc. directamente desde el comando.
+
+   Changes
+   • Modificado proyecto-luna/cogs/timestamps.py:
+     • Se sustituyó el parámetro único de texto por campos individuales para día, mes, año, hora y minuto.
+     • Se implementó el uso de app_commands.choices para el parámetro estilo, permitiendo al usuario seleccionar entre los 5 formatos solicitados.
+     • Se actualizó el mensaje de respuesta para incluir tanto una vista previa dinámica como el código fuente del timestamp ej. <t:123456:F> listo para copiar y pegar.
+     • Se añadió validación de errores para detectar fechas inválidas como el 31 de febrero.
+   • Actualizado proyecto-luna/errores-bot.txt:
+     • Se marcó la tarea TIMESTAMP como RESUELTA.
+
+   Verification
+   • Se verificó la integridad sintáctica del archivo timestamps.py mediante compilación exitosa.
+   • Se validó que la lógica de construcción de objetos datetime en UTC sea correcta para la generación de timestamps Unix.
+
+
+
+
+
+
+3 --- ZKILL [ PENDIENTE ] no hay mucho que explicar solo que no funciona
+
+la configuracion debe ser asi
+configurar el canal luego crear un canal /corporacion donde coloque el id de la corp
+tambien /id de la alianza para las personas que solo quiera la zkill de la alianza
+a su vez no permitirte gregar corp o alianzas si aun no has configurado el canal de zkill
+
+# Implementación de notificaciones en tiempo real de zKillboard usando RedisQ
+
+## Objetivo
+
+Integrar nuestro bot de Discord con el sistema de eventos en tiempo real de zKillboard para que publique automáticamente los killmails de personajes, corporaciones o alianzas que queremos monitorear.
+
+# Arquitectura
+zKillboard RedisQ
+        │
+        │ HTTP Polling
+        ▼
+Bot de Discord
+        │
+        │ Filtra eventos
+        ▼
+Construye Embed
+        │
+        ▼
+Canal de Discord
+
+El bot consulta continuamente RedisQ.
+
+Cuando aparece un nuevo killmail:
+
+1. Lo recibe.
+2. Comprueba si nos interesa.
+3. Si cumple los filtros:
+
+   * genera un Embed.
+   * lo publica en Discord.
+
+
+# ¿Qué es RedisQ?
+
+RedisQ es el servicio que ofrece zKillboard para recibir los nuevos killmails casi en tiempo real.
+
+No hace falta acceder directamente al servidor Redis.
+
+Simplemente se realizan peticiones HTTP.
+
+Cada petición devuelve:
+
+* un killmail nuevo
+* o vacío si todavía no existe ninguno.
+
+Por tanto el bot simplemente hace polling continuamente.
+
+
+# Flujo completo
+
+Inicia Bot
+
+↓
+
+Entrar en bucle
+
+↓
+
+Solicitar nuevo killmail
+
+↓
+
+¿Hay kill?
+
+ NO
+    ↓
+ Esperar 1 segundo
+
+ SI
+    ↓
+
+Leer datos
+
+↓
+
+¿Pertenece a personaje/corp/alliance vigilada?
+
+NO
+ ↓
+Ignorar
+
+SI
+ ↓
+
+Crear Embed
+
+↓
+
+Enviar a Discord
+
+↓
+
+Volver al inicio
+
+# Información que devuelve RedisQ
+
+Cada evento suele contener:
+
+killmail_id
+
+solar_system_id
+
+killmail_time
+
+victim
+
+attackers
+
+zkb.totalValue
+
+zkb.points
+
+zkb.hash
+```
+
+Lo importante para el bot será:
+
+Victim
+
+character_id
+corporation_id
+alliance_id
+ship_type_id
+damage_taken
+
+Attackers
+
+character_id
+corporation_id
+alliance_id
+ship_type_id
+final_blow
+security_status
+
+Información ZKB
+
+totalValue
+points
+locationID
+hash
+
+# Datos que debemos guardar
+
+Nuestro bot debería tener una configuración parecida a:
+
+WatchList
+Corporaciones
+Alianzas
+Personajes
+Canales de Discord
+Valor mínimo en ISK
+Mostrar pérdidas
+Mostrar kills
+
+Ejemplo:
+
+Corporación 98631147
+→ Canal #kills
+Alianza 99011111
+→ Canal #alliance-kills
+Personaje 2112625428
+→ Canal #pvp
+
+# Evitar mensajes duplicados
+
+Muy importante.
+
+Guardar siempre el último:
+killmail_id
+
+Antes de enviar un mensaje comprobar:
+¿Ya fue enviado?
+SI
+Ignorar.
+NO
+Enviar y guardar ID.
+
+
+Así evitamos duplicados si RedisQ devuelve nuevamente el mismo evento.
+
+# Obtener información adicional
+RedisQ no siempre incluye todos los datos.
+Para enriquecer el Embed se puede consultar la API ESI.
+Ejemplos:
+Nombre del personaje
+GET /characters/{character_id}
+Nombre de la corporación
+GET /corporations/{corporation_id}
+Nombre de la alianza
+GET /alliances/{alliance_id}
+
+Nombre del sistema solar
+GET /universe/systems/{system_id}
+Nombre de la nave
+GET /universe/types/{ship_type_id}
+
+Estas consultas deberían almacenarse en caché para no repetir solicitudes innecesarias.
+
+---
+
+# Caché recomendada
+
+Crear un sistema de caché.
+
+```
+CharacterID
+↓
+
+Nombre
+
+CorporationID
+↓
+
+Nombre
+
+AllianceID
+↓
+
+Nombre
+
+TypeID
+↓
+
+Nombre del Ship
+
+SolarSystemID
+↓
+
+Nombre del sistema
+```
+
+Si el dato ya está en caché:
+
+No volver a consultar ESI.
+
+Esto mejora muchísimo el rendimiento.
+
+---
+
+# Construcción del Embed
+
+Ejemplo:
+
+```
+🚀 Nueva Kill
+
+Piloto:
+John Doe
+
+Corporación:
+My Corp
+
+Alianza:
+My Alliance
+
+Nave:
+Sabre
+
+Sistema:
+Amamake
+
+Valor:
+3.4B ISK
+
+Atacantes:
+12
+
+Hora:
+2026-07-05 18:22 UTC
+
+https://zkillboard.com/kill/123456789/
+```
+
+Color:
+
+Verde
+
+si fue una kill.
+
+Rojo
+
+si fue una pérdida.
+
+---
+
+# Filtros recomendados
+
+Antes de enviar el Embed comprobar:
+
+¿Corporación vigilada?
+
+¿Alianza vigilada?
+
+¿Personaje vigilado?
+
+¿Valor mayor que X?
+
+¿Es kill?
+
+¿Es pérdida?
+
+Si todas las condiciones son verdaderas:
+
+Enviar.
+
+---
+
+# Rendimiento
+
+No consultar ESI por cada kill.
+
+Usar caché.
+
+No guardar imágenes.
+
+No descargar iconos repetidamente.
+
+Guardar datos frecuentes en memoria.
+
+---
+
+# Manejo de errores
+
+Si RedisQ no responde:
+
+* esperar unos segundos. * volver a intentar.
+
+Si ESI falla:
+
+* enviar el Embed igualmente.
+* completar los nombres cuando vuelvan a estar disponibles.
+
+Nunca detener el bot por un error temporal.
+
+---
+
+# Registro (Logging)
+
+Registrar siempre:
+
+```
+Hora
+
+KillID
+
+Corporación
+
+Alianza
+
+Tiempo de respuesta
+
+Errores RedisQ
+
+Errores ESI
+```
+
+Esto facilita mucho la depuración.
+
+---
+
+# Posibles mejoras futuras
+
+* Comandos para añadir o eliminar personajes vigilados desde Discord.
+* Configuración por servidor (guild).
+* Roles mencionados automáticamente cuando ocurra una kill.
+* Estadísticas diarias.
+* Ranking semanal de kills.
+* Historial almacenado en base de datos.
+* Panel web de administración.
+* Soporte para múltiples canales por corporación o alianza.
+* Filtros por sistema solar.
+* Filtros por tipo de nave.
+* Filtros por valor mínimo de la kill.
+* Resumen diario de actividad.
+
+---
+
+# Resumen de implementación
+
+1. El bot inicia.
+2. Entra en un bucle continuo.
+3. Consulta RedisQ.
+4. Recibe un killmail.
+5. Comprueba que no sea duplicado.
+6. Aplica los filtros configurados.
+7. Obtiene nombres desde ESI (usando caché).
+8. Construye un Embed.
+9. Publica el Embed en el canal correspondiente.
+10. Guarda el `killmail_id` procesado.
+11. Repite el proceso indefinidamente.
+
+
+4 --- CONFIGURACION DE GESTION DE USUARIOS [ PENDIENTE ]
+la gestion de usuario debe ser la parte principal de bot el cual debe gestionar los roles, suspender y mandar alertas de a el
+canalal de admin canal de moderacion. la idea es que configure de tal manera que en su configuracion inicial pida cual es rol inicial que
+debe agregarle a los nuevos usuarios que entran tambien todo los que haga respento a la gestin de usuario debe mandar un mensaje a la canal
+de moderadores siempre debe haber un registro de todo lo que haga el bot.
+
+Bot de Discord de Gestión de Usuarios - Funcionalidades Completas
+
+1. Moderación
+
+-   Ban
+-   Softban
+-   Tempban
+-   Unban
+-   Kick
+-   Mute
+-   Tempmute
+-   Timeout
+-   Warn
+-   Remove Warn
+-   Historial de sanciones
+-   Strike System
+-   Purge/Clear mensajes
+-   Slowmode
+-   Lock/Unlock canales
+-   Voice Mute
+-   Voice Deafen
+-   Move usuarios
+-   Gestión de nicknames
+
+2. Sistema de Logs
+
+-   Mensajes eliminados/editados
+-   Entradas y salidas
+-   Cambios de nickname
+-   Cambios de roles
+-   Canales y roles creados/eliminados
+-   Cambios de permisos
+-   Cambios del servidor
+-   Moderación
+-   Emojis, stickers, hilos y voz
+
+3. AutoModeración
+
+-   Spam, flood y raid
+-   Links e invitaciones
+-   Palabras prohibidas
+-   Mayúsculas, emojis y menciones excesivas
+-   Mensajes repetidos
+-   Archivos peligrosos Acciones: eliminar, advertir, timeout, kick o
+    ban.
+
+4. Roles
+
+-   Autoroles
+-   Reaction Roles
+-   Button Roles
+-   Dropdown Roles
+-   Roles temporales
+-   Roles por actividad, invitaciones, boosters y antigüedad
+
+5. Bienvenida
+
+-   Mensajes personalizados
+-   Embeds
+-   Imagen
+-   DM
+-   Captcha
+-   Despedidas
+
+6. Tickets
+
+-   Crear, cerrar y reabrir
+-   Botones
+-   Categorías
+-   Transcripción
+-   Asignación de staff
+-   Exportación HTML
+-   Estadísticas
+
+7. Verificación
+
+-   Captcha
+-   Botón Verify
+-   Preguntas
+-   OAuth
+-   Edad mínima de cuenta
+
+8. Gestión de Canales
+
+-   Crear, eliminar, clonar
+-   Lock/Unlock
+-   Renombrar
+-   Cambiar categoría
+
+9. Gestión de Roles
+
+-   Crear
+-   Editar
+-   Eliminar
+-   Copiar
+-   Reordenar
+
+10. Sistema de Permisos
+
+Permisos configurables por rol y comando.
+
+11. Dashboard Web
+
+Configurar: - Logs - Moderación - Tickets - Roles - Welcome - AntiRaid -
+Idioma
+
+12. Base de Datos
+
+Guardar: - Configuración - Roles - Warns - Bans - Tickets - Logs -
+Backups
+
+13. AntiRaid
+
+Detectar raids, spam y creación masiva de recursos. Acciones: -
+Lockdown - Ban automático - Modo emergencia
+
+14. AntiNuke
+
+Detectar: - Eliminación masiva de canales/roles - Cambios de permisos -
+Cambios del servidor Acciones: - Restaurar - Banear responsable
+
+15. Backups
+
+Respaldar y restaurar: - Roles - Canales - Categorías - Permisos -
+Emojis
+
+16. Información
+
+-   userinfo
+-   serverinfo
+-   roleinfo
+-   channelinfo
+-   avatar
+-   banner
+-   permissions
+-   invites
+-   boosters
+-   emojis
+
+17. Utilidades
+
+-   Encuestas
+-   Sorteos
+-   Recordatorios
+-   Sticky Messages
+-   AFK
+-   Calculadora
+-   Traducción
+-   QR
+
+18. Economía (Opcional)
+
+-   Dinero
+-   Banco
+-   Tienda
+-   Inventario
+-   Trabajo
+-   Recompensas
+
+19. Niveles (Opcional)
+
+-   XP
+-   Ranking
+-   Roles automáticos
+
+20. Configuración
+
+/config logs /config welcome /config moderation /config automod /config
+tickets /config verify /config roles /config antiraid /config language
+
+Arquitectura Recomendada
+
+src/ - Commands/ - Events/ - Services/ - Modules/ - Moderation/ -
+AutoMod/ - Logs/ - Tickets/ - Verification/ - Roles/ - Welcome/ -
+AntiRaid/ - AntiNuke/ - Backup/ - Dashboard/ - Database/ - Cache/ -
+Utils/ - API/
+
+Tecnologías
+
+-   Node.js + discord.js v14
+-   PostgreSQL
+-   Redis
+-   Prisma ORM
+-   Express/Fastify
+-   Docker
+
+Calidad Profesional
+
+-   Arquitectura modular
+-   Dashboard OAuth2
+-   Base de datos optimizada
+-   Permisos granulares
+-   Auditoría
+-   Multiidioma
+-   Configuración dinámica
+-   Alta disponibilidad
+-   Métricas y monitoreo
+-   Backups automáticos
 
