@@ -7,87 +7,64 @@ from discord.ext import commands
 
 class Timestamps(commands.Cog):
     """
-    Cog para generar timestamps de Discord a partir de una fecha o Unix timestamp.
-    Discord renderiza los timestamps automáticamente en la zona horaria de cada usuario,
-    lo que los hace ideales para anunciar eventos del servidor o fleets de EVE.
-    Uso: /timestamp [fecha]
+    Cog para generar timestamps de Discord a partir de una fecha con campos específicos.
+    Discord renderiza los timestamps automáticamente en la zona horaria de cada usuario.
     """
 
     def __init__(self, bot):
         self.bot = bot
 
-    def _format_timestamp(self, dt: datetime) -> str:
-        """
-        Convierte un datetime a las cinco variantes de timestamp que soporta Discord.
-        Discord usa el formato <t:UNIX:ESTILO> donde UNIX es segundos desde epoch UTC.
-        Cada estilo se renderiza diferente en el cliente de Discord:
-          :R → "hace 3 minutos" / "en 2 horas"  (relativo, se actualiza solo)
-          :F → "28 de mayo de 2026 20:00"        (fecha y hora completa)
-          :d → "28/05/2026"                       (fecha corta)
-          :T → "20:00:00"                         (hora con segundos)
-          :D → "28 de mayo de 2026"               (fecha larga sin hora)
-        """
-        timestamp = int(dt.replace(tzinfo=timezone.utc).timestamp())
-        return (
-            f"<t:{timestamp}:R> — relativo\n"
-            f"<t:{timestamp}:F> — fecha completa\n"
-            f"<t:{timestamp}:d> — fecha corta\n"
-            f"<t:{timestamp}:T> — hora precisa\n"
-            f"<t:{timestamp}:D> — fecha larga"
-        )
-
-    def _parse_text(self, text: str) -> datetime | None:
-        """
-        Convierte texto ingresado por el usuario a un objeto datetime UTC.
-        Acepta tres formatos:
-          1. Unix timestamp numérico:  "1748390400"
-          2. ISO 8601 con espacio:     "2026-05-28 20:00"  (se convierte a "2026-05-28T20:00")
-          3. ISO 8601 estándar:        "2026-05-28T20:00" o "2026-05-28T20:00+02:00"
-        Las fechas sin zona horaria se asumen UTC.
-        Retorna None si ningún formato coincide, para que el comando muestre error al usuario.
-        """
-        text = text.strip().replace("/", "-")  # Normaliza separadores de fecha (/ → -)
-
-        # Si el texto es solo números, se trata como Unix timestamp
-        if text.isdigit():
-            return datetime.fromtimestamp(int(text), timezone.utc)
-
-        try:
-            # Reemplaza el espacio por T para que fromisoformat lo acepte
-            if " " in text and "T" not in text:
-                text = text.replace(" ", "T")
-            dt = datetime.fromisoformat(text)
-            # Si no tiene zona horaria explícita, asumimos que es UTC
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            return dt.astimezone(timezone.utc)
-        except ValueError:
-            return None
-
     @app_commands.command(name="timestamp", description="Genera un timestamp legible para Discord")
-    @app_commands.describe(date_text="Fecha (ISO, Unix o texto). Si se omite, usa ahora mismo")
-    async def timestamp(self, interaction: discord.Interaction, date_text: str | None = None):
+    @app_commands.describe(
+        dia="Día del mes (1-31)",
+        mes="Mes del año (1-12)",
+        anio="Año (ej. 2026)",
+        hora="Hora en formato militar (0-23)",
+        minuto="Minuto (0-59)",
+        estilo="Tipo de formato del timestamp"
+    )
+    @app_commands.choices(estilo=[
+        app_commands.Choice(name="Relativo (hace un mes)", value="R"),
+        app_commands.Choice(name="Fecha completa (jueves, 28 de mayo de 2026, 15:00)", value="F"),
+        app_commands.Choice(name="Fecha corta (28/5/26)", value="d"),
+        app_commands.Choice(name="Hora precisa (15:00:00)", value="T"),
+        app_commands.Choice(name="Fecha larga (28 de mayo de 2026)", value="D"),
+    ])
+    async def timestamp(
+        self, 
+        interaction: discord.Interaction, 
+        dia: int, 
+        mes: int, 
+        anio: int, 
+        hora: int = 0, 
+        minuto: int = 0,
+        estilo: str = "F"
+    ):
         """
-        Slash command: /timestamp [date_text]
-        Conserva la misma funcionalidad que el comando legacy (!timestamp).
+        Slash command: /timestamp - Genera un timestamp de Discord con campos específicos.
         """
-        if date_text is None:
-            dt = datetime.now(timezone.utc)
-        else:
-            dt = self._parse_text(date_text)
-            if dt is None:
-                await interaction.response.send_message(
-                    "No pude interpretar la fecha. Usa un formato ISO como `2026-05-28 20:00` o un timestamp Unix.",
-                    ephemeral=True,
-                )
-                return
+        try:
+            # Construimos la fecha con los datos proporcionados (asumimos UTC por defecto)
+            dt = datetime(anio, mes, dia, hora, minuto, tzinfo=timezone.utc)
+        except ValueError as e:
+            await interaction.response.send_message(
+                f"Fecha inválida: {e}. Por favor verifica los valores ingresados.",
+                ephemeral=True
+            )
+            return
 
-        content = self._format_timestamp(dt)
+        ts_value = int(dt.timestamp())
+        discord_ts = f"<t:{ts_value}:{estilo}>"
+        
+        # El usuario pidió que sea fácil de copiar e insertar
         embed = discord.Embed(
-            title="Timestamp de Discord",
-            description=content,
+            title="Timestamp Generado",
+            description=f"Aquí tienes tu código para copiar e insertar en Discord:",
             color=discord.Color.green(),
         )
+        embed.add_field(name="Vista previa", value=discord_ts, inline=False)
+        embed.add_field(name="Código (copiar y pegar)", value=f"`{discord_ts}`", inline=False)
+        
         await interaction.response.send_message(embed=embed)
 
 
