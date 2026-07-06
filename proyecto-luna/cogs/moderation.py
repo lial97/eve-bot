@@ -6,7 +6,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from config import NEW_ACCOUNT_DAYS
-from database import get_or_create_guild_config
+from database import get_or_create_guild_config, add_warning, get_user_warnings
 
 # Detecta links de invitación y URLs genéricas en mensajes.
 # Se compila una sola vez al importar el módulo (más eficiente que compilar en cada mensaje).
@@ -71,6 +71,22 @@ class Moderation(commands.Cog):
 
         return False
 
+    async def _log(self, guild: discord.Guild, embed: discord.Embed, admin: bool = False) -> None:
+        """
+        Envía un embed al canal de logs correspondiente (mod_logs o admin_logs).
+        """
+        config = get_or_create_guild_config(guild.id)
+        channel_id = config.admin_logs_channel if admin else config.mod_logs_channel
+        if not channel_id and admin: # Fallback to mod_logs if admin_logs not set
+            channel_id = config.mod_logs_channel
+            
+        if not channel_id:
+            return
+
+        channel = self.bot.get_channel(channel_id)
+        if channel:
+            await channel.send(embed=embed)
+
     async def _report(self, message: discord.Message, description: str) -> None:
         """
         Envía un embed de alerta al canal de logs de moderación.
@@ -96,27 +112,100 @@ class Moderation(commands.Cog):
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
         """
-        Asigna un rol de cuenta nueva si la cuenta tiene menos de NEW_ACCOUNT_DAYS días.
-        El umbral se configura en el .env con NEW_ACCOUNT_DAYS (ver config.py).
-        El rol de cuenta nueva (role_new_account) se configura en GuildConfig por servidor.
-        .replace(tzinfo=None) en created_at elimina el timezone para poder comparar con utcnow().
+        Se ejecuta cuando un nuevo miembro se une al servidor.
+        1. Asigna el rol auto-asignado si existe.
+        2. Aplica restricciones de cuenta nueva si aplica.
+        3. Registra la entrada en los logs.
         """
         config = get_or_create_guild_config(member.guild.id)
-        if config.role_new_account is None:
+        
+        # 1. Rol auto-asignado (funcionalidad principal solicitada)
+        if config.role_auto_assign:
+            role = member.guild.get_role(config.role_auto_assign)
+            if role:
+                if role < member.guild.me.top_role:
+                    try:
+                        await member.add_roles(role, reason="Rol de entrada automática")
+                    except discord.Forbidden:
+                        pass
+                else:
+                    logger.warning(f"No se pudo asignar el rol {role.name} en {member.guild.name} porque es superior al rol del bot.")
+
+        # 2. Restricción por cuenta nueva
+        account_age = datetime.utcnow() - member.created_at.replace(tzinfo=None)
+        is_new = account_age < timedelta(days=NEW_ACCOUNT_DAYS)
+        
+        if is_new and config.role_new_account:
+            role_new = member.guild.get_role(config.role_new_account)
+            if role_new:
+                if role_new < member.guild.me.top_role:
+                    try:
+                        await member.add_roles(role_new, reason="Cuenta nueva, aplica rol de revisión")
+                    except discord.Forbidden:
+                        pass
+                else:
+                    logger.warning(f"No se pudo asignar el rol de cuenta nueva {role_new.name} en {member.guild.name} por jerarquía.")
+
+        # 3. Logs de entrada
+        embed = discord.Embed(
+            title="Miembro unido",
+            description=f"{member.mention} se ha unido al servidor.",
+            color=discord.Color.green(),
+            timestamp=datetime.utcnow()
+        )
+        embed.set_thumbnail(url=member.display_avatar.url)
+        embed.add_field(name="ID", value=member.id)
+        embed.add_field(name="Edad de cuenta", value=f"{account_age.days} días")
+        if is_new:
+            embed.add_field(name="Aviso", value="⚠️ Cuenta sospechosamente nueva", inline=False)
+            
+        await self._log(member.guild, embed)
+
+    @commands.Cog.listener()
+    async def on_member_remove(self, member: discord.Member):
+        """Registra cuando un miembro sale del servidor."""
+        embed = discord.Embed(
+            title="Miembro salido",
+            description=f"{member.mention} ha dejado el servidor.",
+            color=discord.Color.orange(),
+            timestamp=datetime.utcnow()
+        )
+        embed.set_thumbnail(url=member.display_avatar.url)
+        await self._log(member.guild, embed)
+
+    @commands.Cog.listener()
+    async def on_message_delete(self, message: discord.Message):
+        """Registra mensajes eliminados."""
+        if message.author.bot or not message.guild:
             return
 
-        account_age = datetime.utcnow() - member.created_at.replace(tzinfo=None)
-        if account_age < timedelta(days=NEW_ACCOUNT_DAYS):
-            role = member.guild.get_role(config.role_new_account)
-            if role is not None:
-                await member.add_roles(role, reason="Cuenta nueva, aplica rol de revisión")
+        embed = discord.Embed(
+            title="Mensaje eliminado",
+            description=f"En {message.channel.mention} por {message.author.mention}",
+            color=discord.Color.red(),
+            timestamp=datetime.utcnow()
+        )
+        content = message.clean_content[:1024] or "(sin contenido de texto)"
+        embed.add_field(name="Contenido", value=content, inline=False)
+        
+        await self._log(message.guild, embed, admin=True)
 
-            if config.mod_logs_channel:
-                mod_channel = self.bot.get_channel(config.mod_logs_channel)
-                if mod_channel is not None:
-                    await mod_channel.send(
-                        f"Cuenta nueva detectada: {member.mention}. Edad de cuenta: {account_age.days} días."
-                    )
+    @commands.Cog.listener()
+    async def on_message_edit(self, before: discord.Message, after: discord.Message):
+        """Registra ediciones de mensajes."""
+        if before.author.bot or not before.guild or before.content == after.content:
+            return
+
+        embed = discord.Embed(
+            title="Mensaje editado",
+            description=f"En {before.channel.mention} por {before.author.mention}",
+            color=discord.Color.blue(),
+            timestamp=datetime.utcnow()
+        )
+        embed.add_field(name="Antes", value=before.clean_content[:512] or "...", inline=False)
+        embed.add_field(name="Después", value=after.clean_content[:512] or "...", inline=False)
+        
+        await self._log(before.guild, embed, admin=True)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
@@ -164,6 +253,10 @@ class Moderation(commands.Cog):
         Slash command: /verify @usuario
         Marca al miembro como verificado y elimina el rol de no verificado.
         """
+        if not interaction.guild.me.guild_permissions.manage_roles:
+            await interaction.response.send_message("No tengo permiso para gestionar roles en este servidor.", ephemeral=True)
+            return
+
         config = get_or_create_guild_config(interaction.guild.id)
         if config.role_verified is None:
             await interaction.response.send_message("No se ha configurado el rol de verificado.", ephemeral=True)
@@ -174,14 +267,21 @@ class Moderation(commands.Cog):
             await interaction.response.send_message("El rol de verificado no existe en este servidor.", ephemeral=True)
             return
 
-        await member.add_roles(role_verified, reason="Usuario verificado por staff")
+        if role_verified >= interaction.guild.me.top_role:
+            await interaction.response.send_message("No puedo asignar este rol porque es superior o igual a mi rol más alto.", ephemeral=True)
+            return
 
-        if config.role_not_verified is not None:
-            role_pending = interaction.guild.get_role(config.role_not_verified)
-            if role_pending is not None:
-                await member.remove_roles(role_pending, reason="Usuario verificado por staff")
+        try:
+            await member.add_roles(role_verified, reason="Usuario verificado por staff")
 
-        await interaction.response.send_message(f"{member.mention} ha sido marcado como verificado.", ephemeral=True)
+            if config.role_not_verified is not None:
+                role_pending = interaction.guild.get_role(config.role_not_verified)
+                if role_pending is not None and role_pending < interaction.guild.me.top_role:
+                    await member.remove_roles(role_pending, reason="Usuario verificado por staff")
+
+            await interaction.response.send_message(f"{member.mention} ha sido marcado como verificado.")
+        except discord.Forbidden:
+            await interaction.response.send_message("Error de permisos al intentar gestionar los roles del usuario. Verifica mi posición en la lista de roles.", ephemeral=True)
 
     @app_commands.command(name="unverify", description="Quita verificación a un usuario (staff)")
     @app_commands.default_permissions(kick_members=True)
@@ -191,6 +291,10 @@ class Moderation(commands.Cog):
         Slash command: /unverify @usuario
         Marca al miembro como no verificado y quita el rol de verificado.
         """
+        if not interaction.guild.me.guild_permissions.manage_roles:
+            await interaction.response.send_message("No tengo permiso para gestionar roles en este servidor.", ephemeral=True)
+            return
+
         config = get_or_create_guild_config(interaction.guild.id)
         if config.role_not_verified is None:
             await interaction.response.send_message("No se ha configurado el rol de no verificado.", ephemeral=True)
@@ -201,44 +305,248 @@ class Moderation(commands.Cog):
             await interaction.response.send_message("El rol de no verificado no existe en este servidor.", ephemeral=True)
             return
 
-        await member.add_roles(role_pending, reason="Usuario marcado como no verificado")
-        if config.role_verified is not None:
-            role_verified = interaction.guild.get_role(config.role_verified)
-            if role_verified is not None:
-                await member.remove_roles(role_verified, reason="Usuario desverificado")
-
-        await interaction.response.send_message(f"{member.mention} ha sido marcado como no verificado.", ephemeral=True)
-
-    @app_commands.command(name="warn", description="Envía una advertencia a un usuario (moderadores)")
-    @app_commands.default_permissions(kick_members=True)
-    @app_commands.checks.has_permissions(kick_members=True)
-    @app_commands.describe(reason="Razón de la advertencia")
-    async def warn(self, interaction: discord.Interaction, member: discord.Member, *, reason: str = "Sin razón proporcionada"):
-        """
-        Slash command: /warn @usuario [motivo]
-        Envía una advertencia al canal de moderación configurado o al canal actual.
-        """
-        config = get_or_create_guild_config(interaction.guild.id)
-        if config.mod_logs_channel is None:
-            await interaction.response.send_message(f"Advertencia: {member.mention} — {reason}")
+        if role_pending >= interaction.guild.me.top_role:
+            await interaction.response.send_message("No puedo asignar el rol de pendiente porque es superior o igual a mi rol más alto.", ephemeral=True)
             return
 
-        mod_channel = self.bot.get_channel(config.mod_logs_channel)
-        if mod_channel is None:
-            await interaction.response.send_message("No se encontró el canal de moderación configurado.", ephemeral=True)
+        try:
+            await member.add_roles(role_pending, reason="Usuario marcado como no verificado")
+            if config.role_verified is not None:
+                role_verified = interaction.guild.get_role(config.role_verified)
+                if role_verified is not None and role_verified < interaction.guild.me.top_role:
+                    await member.remove_roles(role_verified, reason="Usuario desverificado")
+
+            await interaction.response.send_message(f"{member.mention} ha sido marcado como no verificado.")
+        except discord.Forbidden:
+            await interaction.response.send_message("Error de permisos al intentar gestionar los roles del usuario.", ephemeral=True)
+
+    @app_commands.command(name="warn", description="Registra una advertencia para un usuario")
+    @app_commands.default_permissions(kick_members=True)
+    @app_commands.describe(member="Usuario a advertir", reason="Razón de la advertencia")
+    async def warn(self, interaction: discord.Interaction, member: discord.Member, reason: str):
+        """
+        Slash command: /warn @usuario [motivo]
+        Registra la advertencia en la base de datos y lo notifica en logs.
+        """
+        add_warning(interaction.guild.id, member.id, interaction.user.id, reason)
+        
+        embed = discord.Embed(
+            title="Advertencia Registrada",
+            description=f"**Usuario:** {member.mention}\n**Moderador:** {interaction.user.mention}\n**Razón:** {reason}",
+            color=discord.Color.orange(),
+            timestamp=datetime.utcnow()
+        )
+        
+        await self._log(interaction.guild, embed)
+        await interaction.response.send_message(f"Se ha registrado una advertencia para {member.mention}.", ephemeral=True)
+        
+        # Opcional: Avisar al usuario por DM
+        try:
+            await member.send(f"Has recibido una advertencia en **{interaction.guild.name}**.\n**Razón:** {reason}")
+        except discord.Forbidden:
+            pass
+
+    @app_commands.command(name="warns", description="Muestra el historial de advertencias de un usuario")
+    @app_commands.default_permissions(kick_members=True)
+    async def warns(self, interaction: discord.Interaction, member: discord.Member):
+        """Slash command: /warns @usuario"""
+        warnings = get_user_warnings(interaction.guild.id, member.id)
+        
+        if not warnings:
+            await interaction.response.send_message(f"{member.mention} no tiene advertencias registradas.", ephemeral=True)
             return
 
         embed = discord.Embed(
-            title="Advertencia de moderación",
-            color=discord.Color.orange(),
-            description=reason,
-            timestamp=datetime.utcnow(),
+            title=f"Historial de advertencias: {member.display_name}",
+            color=discord.Color.yellow(),
+            timestamp=datetime.utcnow()
         )
-        embed.add_field(name="Usuario", value=member.mention, inline=True)
-        embed.add_field(name="Moderador", value=interaction.user.mention, inline=True)
+        
+        for i, w in enumerate(warnings, 1):
+            moderator = self.bot.get_user(w.moderator_id)
+            mod_name = moderator.mention if moderator else f"ID: {w.moderator_id}"
+            date_str = w.timestamp.strftime("%Y-%m-%d %H:%M")
+            embed.add_field(
+                name=f"#{i} - {date_str}",
+                value=f"**Moderador:** {mod_name}\n**Razón:** {w.reason}",
+                inline=False
+            )
+            
+        await interaction.response.send_message(embed=embed)
 
-        await mod_channel.send(embed=embed)
-        await interaction.response.send_message(f"Advertencia enviada para {member.mention}.")
+    @app_commands.command(name="kick", description="Expulsa a un miembro del servidor")
+    @app_commands.default_permissions(kick_members=True)
+    async def kick(self, interaction: discord.Interaction, member: discord.Member, reason: str = "Sin razón"):
+        """Slash command: /kick @usuario [motivo]"""
+        if member.top_role >= interaction.user.top_role:
+            await interaction.response.send_message("No puedes expulsar a alguien con un rol igual o superior al tuyo.", ephemeral=True)
+            return
+
+        if member.top_role >= interaction.guild.me.top_role:
+            await interaction.response.send_message("No puedo expulsar a este usuario porque tiene un rol superior o igual al mío.", ephemeral=True)
+            return
+
+        if not interaction.guild.me.guild_permissions.kick_members:
+            await interaction.response.send_message("No tengo permiso para expulsar miembros.", ephemeral=True)
+            return
+
+        try:
+            await member.kick(reason=f"Por {interaction.user}: {reason}")
+            
+            embed = discord.Embed(
+                title="Usuario Expulsado",
+                description=f"**Usuario:** {member} ({member.id})\n**Moderador:** {interaction.user.mention}\n**Razón:** {reason}",
+                color=discord.Color.red(),
+                timestamp=datetime.utcnow()
+            )
+            await self._log(interaction.guild, embed)
+            await interaction.response.send_message(f"{member} ha sido expulsado.")
+        except discord.Forbidden:
+            await interaction.response.send_message("No pude expulsar al miembro. Verifica mis permisos y jerarquía.", ephemeral=True)
+
+    @app_commands.command(name="ban", description="Banea a un miembro del servidor")
+    @app_commands.default_permissions(ban_members=True)
+    async def ban(self, interaction: discord.Interaction, member: discord.Member, reason: str = "Sin razón", delete_message_days: int = 0):
+        """Slash command: /ban @usuario [motivo]"""
+        if member.top_role >= interaction.user.top_role:
+            await interaction.response.send_message("No puedes banear a alguien con un rol igual o superior al tuyo.", ephemeral=True)
+            return
+
+        if member.top_role >= interaction.guild.me.top_role:
+            await interaction.response.send_message("No puedo banear a este usuario porque tiene un rol superior o igual al mío.", ephemeral=True)
+            return
+
+        if not interaction.guild.me.guild_permissions.ban_members:
+            await interaction.response.send_message("No tengo permiso para banear miembros.", ephemeral=True)
+            return
+
+        try:
+            await member.ban(reason=f"Por {interaction.user}: {reason}", delete_message_days=delete_message_days)
+            
+            embed = discord.Embed(
+                title="Usuario Baneado",
+                description=f"**Usuario:** {member} ({member.id})\n**Moderador:** {interaction.user.mention}\n**Razón:** {reason}",
+                color=discord.Color.dark_red(),
+                timestamp=datetime.utcnow()
+            )
+            await self._log(interaction.guild, embed)
+            await interaction.response.send_message(f"{member} ha sido baneado.")
+        except discord.Forbidden:
+            await interaction.response.send_message("No pude banear al miembro. Verifica mis permisos y jerarquía.", ephemeral=True)
+
+    @app_commands.command(name="softban", description="Banea y desbanea inmediatamente a un usuario para limpiar sus mensajes")
+    @app_commands.default_permissions(ban_members=True)
+    async def softban(self, interaction: discord.Interaction, member: discord.Member, reason: str = "Sin razón"):
+        """Slash command: /softban @usuario [motivo]"""
+        if member.top_role >= interaction.user.top_role:
+            await interaction.response.send_message("No puedes banear a alguien con un rol igual o superior al tuyo.", ephemeral=True)
+            return
+
+        if member.top_role >= interaction.guild.me.top_role:
+            await interaction.response.send_message("No puedo banear a este usuario porque tiene un rol superior o igual al mío.", ephemeral=True)
+            return
+
+        if not interaction.guild.me.guild_permissions.ban_members:
+            await interaction.response.send_message("No tengo permiso para banear miembros.", ephemeral=True)
+            return
+
+        try:
+            await member.ban(reason=f"Softban por {interaction.user}: {reason}", delete_message_days=1)
+            await interaction.guild.unban(member, reason="Softban: limpieza de mensajes completada")
+            
+            embed = discord.Embed(
+                title="Usuario Softbaneado",
+                description=f"**Usuario:** {member} ({member.id})\n**Moderador:** {interaction.user.mention}\n**Razón:** {reason}",
+                color=discord.Color.light_grey(),
+                timestamp=datetime.utcnow()
+            )
+            await self._log(interaction.guild, embed)
+            await interaction.response.send_message(f"{member} ha sido softbaneado (mensajes limpiados).")
+        except discord.Forbidden:
+            await interaction.response.send_message("No pude realizar el softban. Verifica mis permisos.", ephemeral=True)
+
+    @app_commands.command(name="unban", description="Quita el baneo a un usuario")
+    @app_commands.default_permissions(ban_members=True)
+    async def unban(self, interaction: discord.Interaction, user_id: str, reason: str = "Sin razón"):
+        """Slash command: /unban <user_id> [motivo]"""
+        try:
+            user = await self.bot.fetch_user(int(user_id))
+            await interaction.guild.unban(user, reason=f"Por {interaction.user}: {reason}")
+            
+            embed = discord.Embed(
+                title="Usuario Desbaneado",
+                description=f"**Usuario:** {user} ({user.id})\n**Moderador:** {interaction.user.mention}\n**Razón:** {reason}",
+                color=discord.Color.green(),
+                timestamp=datetime.utcnow()
+            )
+            await self._log(interaction.guild, embed)
+            await interaction.response.send_message(f"{user} ha sido desbaneado.")
+        except Exception as e:
+            await interaction.response.send_message(f"Error al desbanear: {e}", ephemeral=True)
+
+    @app_commands.command(name="timeout", description="Aplica un tiempo muerto a un usuario")
+    @app_commands.default_permissions(moderate_members=True)
+    @app_commands.describe(minutes="Minutos de duración")
+    async def timeout(self, interaction: discord.Interaction, member: discord.Member, minutes: int, reason: str = "Sin razón"):
+        """Slash command: /timeout @usuario <minutos> [motivo]"""
+        if member.top_role >= interaction.user.top_role:
+            await interaction.response.send_message("No puedes mutear a alguien con un rol igual o superior al tuyo.", ephemeral=True)
+            return
+
+        if member.top_role >= interaction.guild.me.top_role:
+            await interaction.response.send_message("No puedo silenciar a este usuario porque tiene un rol superior o igual al mío.", ephemeral=True)
+            return
+
+        if not interaction.guild.me.guild_permissions.moderate_members:
+            await interaction.response.send_message("No tengo permiso para aplicar tiempo muerto a miembros.", ephemeral=True)
+            return
+
+        try:
+            duration = timedelta(minutes=minutes)
+            await member.timeout(duration, reason=f"Por {interaction.user}: {reason}")
+            
+            embed = discord.Embed(
+                title="Usuario en Tiempo Muerto",
+                description=f"**Usuario:** {member.mention}\n**Duración:** {minutes} min\n**Moderador:** {interaction.user.mention}\n**Razón:** {reason}",
+                color=discord.Color.dark_grey(),
+                timestamp=datetime.utcnow()
+            )
+            await self._log(interaction.guild, embed)
+            await interaction.response.send_message(f"{member.mention} ha sido silenciado por {minutes} minutos.")
+        except discord.Forbidden:
+            await interaction.response.send_message("No pude aplicar el tiempo muerto. Verifica mis permisos.", ephemeral=True)
+
+    @app_commands.command(name="purge", description="Elimina una cantidad de mensajes de un canal")
+    @app_commands.default_permissions(manage_messages=True)
+    @app_commands.describe(amount="Cantidad de mensajes a eliminar")
+    async def purge(self, interaction: discord.Interaction, amount: int):
+        """Slash command: /purge <cantidad>"""
+        await interaction.response.defer(ephemeral=True)
+        deleted = await interaction.channel.purge(limit=amount)
+        
+        embed = discord.Embed(
+            title="Canal Limpiado",
+            description=f"**Canal:** {interaction.channel.mention}\n**Mensajes eliminados:** {len(deleted)}\n**Moderador:** {interaction.user.mention}",
+            color=discord.Color.purple(),
+            timestamp=datetime.utcnow()
+        )
+        await self._log(interaction.guild, embed, admin=True)
+        await interaction.followup.send(f"Se han eliminado {len(deleted)} mensajes.", ephemeral=True)
+
+    @app_commands.command(name="slowmode", description="Establece el modo lento en un canal")
+    @app_commands.default_permissions(manage_channels=True)
+    async def slowmode(self, interaction: discord.Interaction, seconds: int):
+        """Slash command: /slowmode <segundos>"""
+        await interaction.channel.edit(slowmode_delay=seconds)
+        
+        embed = discord.Embed(
+            title="Modo Lento Actualizado",
+            description=f"**Canal:** {interaction.channel.mention}\n**Segundos:** {seconds}\n**Moderador:** {interaction.user.mention}",
+            color=discord.Color.blue(),
+            timestamp=datetime.utcnow()
+        )
+        await self._log(interaction.guild, embed)
+        await interaction.response.send_message(f"Modo lento establecido en {seconds} segundos.")
 
 
 async def setup(bot):
