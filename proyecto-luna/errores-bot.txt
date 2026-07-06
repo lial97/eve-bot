@@ -46,82 +46,8 @@ discord.app_commands.errors.CommandInvokeError: Command 'play' raised an excepti
 
 
 
-Solo pasa la primra vez que se usa el comando de /play pero por alguna razon la segunda vez 
-que se usa el bot responde reproduciendo la primera cancion que arrojo el error y la segunda 
-cancion que se pone en cola. no es un error de la musica sino un error interno del modulo de 
-youtuve o error en la logica del funcionamiento del modulo
 
-✓ TASK RESULT in 1:14 · cost $0.089 · $4.25 remaining ───────────
-
-   Summary • Se analizó el error Unknown interaction código 10062 reportado en el comando 
-   /play del bot. • Se determinó que la causa es el tiempo de espera de 3 segundos de Discord 
-   para las interacciones, el cual se excedía debido a la búsqueda en YouTube y la conexión al 
-   canal de voz. • Se aplicó una solución técnica mediante el uso de defer() para extender el 
-   tiempo de respuesta.
-
-   Changes • Modificado proyecto-luna/cogs/music.py: • Se añadió await 
-     interaction.response.defer() al inicio del comando play para evitar el timeout. • Se 
-     actualizaron las respuestas dentro de play para usar interaction.followup.send en lugar 
-     de send_message. • Se modificó el método interno _connect_voice para detectar si una 
-     interacción ya ha sido diferida o respondida, permitiendo su uso seguro tanto en comandos 
-     rápidos como en comandos lentos.
-
-   Verification • Se verificó la lógica del código y la compatibilidad con la librería 
-   discord.py. • No se realizaron pruebas de ejecución real debido a la falta de tokens de 
-   bot, pero la solución sigue estrictamente las mejores prácticas documentadas para este tipo 
-   de errores de timeout en interacciones.
-
-   Reporte del Error • Tipo de Error: discord.errors.NotFound: 404 Not Found (error code: 
-   10062): Unknown interaction. • Qué significa: Ocurre cuando el bot intenta responder a una 
-   interacción comando de barra que ya ha expirado o no existe para Discord. • Por qué sucede: 
-   Los comandos de barra tienen un límite estricto de 3 segundos para responder. En la primera 
-   ejecución, el bot debe conectarse al canal de voz y buscar la información en YouTube vía 
-   yt-dlp, lo cual suele tardar más de 3 segundos, causando que el token de la interacción 
-   expire. • Solución: El uso de defer() le indica a Discord que el bot está procesando la 
-   solicitud y permite extender el tiempo de respuesta hasta 15 minutos.
-
-
-2 - TIMESTAMP [ RESUELTA ]
-el timestamp ya funciona adecuadamente usando campos especificos y seleccion de formato.
-
-hace un mes — relativo
-jueves, 28 de mayo de 2026, 15:00 — fecha completa
-28/5/26 — fecha corta
-15:00:00 — hora precisa
-28 de mayo de 2026 — fecha larga
-<t:111111111R>
-para que sea mas facil
-de enterde su funcionamiento y que internprete la info de cada capo. 2 lo que te devuelve es todo los formatos pero la ida es que
-cuando use /timestamp este yo le ingrese la fecha como dije antes y este calcule el tiemestamp y lo inserte en el mensaje o en el
-campo de mensajes de discord ejemeplo:
-
-hola el dia <t:111111111:(Depende que formato eligio el usuario ) > se hara una piajamada
-
--- SOLUCION
- Summary
-   • Se rediseñó el comando /timestamp para mejorar su usabilidad y cumplir con los requisitos de la API de Discord mediante menús y campos específicos.
-   • Se implementó una lógica de entrada estructurada que permite definir fechas y horas de forma intuitiva.
-   • Se añadió la capacidad de elegir el estilo de visualización del timestamp relativo, fecha completa, etc. directamente desde el comando.
-
-   Changes
-   • Modificado proyecto-luna/cogs/timestamps.py:
-     • Se sustituyó el parámetro único de texto por campos individuales para día, mes, año, hora y minuto.
-     • Se implementó el uso de app_commands.choices para el parámetro estilo, permitiendo al usuario seleccionar entre los 5 formatos solicitados.
-     • Se actualizó el mensaje de respuesta para incluir tanto una vista previa dinámica como el código fuente del timestamp ej. <t:123456:F> listo para copiar y pegar.
-     • Se añadió validación de errores para detectar fechas inválidas como el 31 de febrero.
-   • Actualizado proyecto-luna/errores-bot.txt:
-     • Se marcó la tarea TIMESTAMP como RESUELTA.
-
-   Verification
-   • Se verificó la integridad sintáctica del archivo timestamps.py mediante compilación exitosa.
-   • Se validó que la lógica de construcción de objetos datetime en UTC sea correcta para la generación de timestamps Unix.
-
-
-
-
-
-
-3 --- ZKILL [ RESUELTA ]
+3 --- ZKILL [Pendiente]
 Se ha implementado el módulo de zKillboard avanzado con las siguientes características:
 - Integración con Websocket para notificaciones en tiempo real (Migrado desde RedisQ).
 - Soporte para múltiples corporaciones, alianzas y personajes por servidor.
@@ -132,7 +58,7 @@ Se ha implementado el módulo de zKillboard avanzado con las siguientes caracter
 - NOTA: En Julio 2026 se migró de RedisQ a Websocket debido al cierre del servicio antiguo.
 
 
-4 --- CONFIGURACION DE GESTION DE USUARIOS [ RESUELTA ]
+4 --- CONFIGURACION DE GESTION DE USUARIOS [ Testear ]
 Se ha implementado un sistema completo de moderación y gestión de usuarios siguiendo los requerimientos:
 
 Summary:
@@ -154,17 +80,17 @@ Bot de Discord de Gestión de Usuarios - Funcionalidades Completas
 
 1. Moderación
 
--   Ban
--   Softban
--   Tempban
--   Unban
--   Kick
--   Mute
--   Tempmute
--   Timeout
--   Warn
--   Remove Warn
--   Historial de sanciones
+-   Ban [Pendiente]
+-   Softban [Pendiente]
+-   Tempban [Pendiente]
+-   Unban [Pendiente]
+-   Kick [Pendiente]
+-   Mute [Pendiente]
+-   Tempmute [Pendiente] 
+-   Timeout [Pendiente]
+-   Warn [Testeo]
+-   Remove Warn [Pendiente]
+-   Historial de sanciones [Testeo]
 -   Strike System
 -   Purge/Clear mensajes
 -   Slowmode
@@ -196,7 +122,7 @@ Bot de Discord de Gestión de Usuarios - Funcionalidades Completas
 -   Archivos peligrosos Acciones: eliminar, advertir, timeout, kick o
     ban.
 
-4. Roles
+4. Roles [Pendiente]
 
 -   Autoroles
 -   Reaction Roles
@@ -205,7 +131,7 @@ Bot de Discord de Gestión de Usuarios - Funcionalidades Completas
 -   Roles temporales
 -   Roles por actividad, invitaciones, boosters y antigüedad
 
-5. Bienvenida
+5. Bienvenida [Pendiente]
 
 -   Mensajes personalizados
 -   Embeds
@@ -214,7 +140,7 @@ Bot de Discord de Gestión de Usuarios - Funcionalidades Completas
 -   Captcha
 -   Despedidas
 
-6. Tickets
+6. Tickets [Pendiente]
 
 -   Crear, cerrar y reabrir
 -   Botones
@@ -224,7 +150,7 @@ Bot de Discord de Gestión de Usuarios - Funcionalidades Completas
 -   Exportación HTML
 -   Estadísticas
 
-7. Verificación
+7. Verificación [Pendiente]
 
 -   Captcha
 -   Botón Verify
@@ -232,14 +158,14 @@ Bot de Discord de Gestión de Usuarios - Funcionalidades Completas
 -   OAuth
 -   Edad mínima de cuenta
 
-8. Gestión de Canales
+8. Gestión de Canales [Pendiente]
 
 -   Crear, eliminar, clonar
 -   Lock/Unlock
 -   Renombrar
 -   Cambiar categoría
 
-9. Gestión de Roles
+9. Gestión de Roles [Pendiente]
 
 -   Crear
 -   Editar
@@ -247,31 +173,31 @@ Bot de Discord de Gestión de Usuarios - Funcionalidades Completas
 -   Copiar
 -   Reordenar
 
-10. Sistema de Permisos
+10. Sistema de Permisos [Testeo]
 
 Permisos configurables por rol y comando.
 
-11. Dashboard Web
+11. Dashboard Web [Pendiente]
 
 Configurar: - Logs - Moderación - Tickets - Roles - Welcome - AntiRaid -
 Idioma
 
-12. Base de Datos
+12. Base de Datos [Pendiente]
 
 Guardar: - Configuración - Roles - Warns - Bans - Tickets - Logs -
 Backups
 
-13. AntiRaid
+13. AntiRaid [Pendiente]
 
 Detectar raids, spam y creación masiva de recursos. Acciones: -
 Lockdown - Ban automático - Modo emergencia
 
-14. AntiNuke
+14. AntiNuke [Pendiente]
 
 Detectar: - Eliminación masiva de canales/roles - Cambios de permisos -
 Cambios del servidor Acciones: - Restaurar - Banear responsable
 
-15. Backups
+15. Backups [Pendiente]
 
 Respaldar y restaurar: - Roles - Canales - Categorías - Permisos -
 Emojis
@@ -349,3 +275,8 @@ Calidad Profesional
 -   Métricas y monitoreo
 -   Backups automáticos
 
+
+
+21. Revisar los baneos automaticos que hacen el bot . Ya que esta demaciado sensible con los links . 
+    Elimina mensajes hasta de youtube.com . Tambien permitir con moderacion poner mensajes de codigos mientra se habla siempre y 
+    cuando se pueda evitar las inyeciones de codigo 
