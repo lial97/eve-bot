@@ -240,9 +240,9 @@ class Music(commands.Cog):
         self.queues.pop(interaction.guild.id, None)
         await interaction.response.send_message("Reproducción detenida y cola borrada.")
 
-    @app_commands.command(name="queue", description="Muestra la cola de reproducción")
+    @app_commands.command(name="playlist", description="Muestra la cola de reproducción")
     async def queue_command(self, interaction: discord.Interaction):
-        """Slash command: /queue — muestra las canciones pendientes en la cola."""
+        """Slash command: /playlist — muestra las canciones pendientes en la cola."""
         if interaction.guild is None:
             await interaction.response.send_message("Este comando solo funciona en servidores.", ephemeral=True)
             return
