@@ -82,12 +82,47 @@ class GuildConfig(Base):
     killmails_channel = Column(BigInteger, nullable=True)       # Notificaciones de muertes en EVE
     announcements_channel = Column(BigInteger, nullable=True)   # Anuncios y noticias de EVE
     config_logs_channel = Column(BigInteger, nullable=True)     # Logs de cambios de configuración
+    admin_logs_channel = Column(BigInteger, nullable=True)      # Logs detallados para administradores
+    # Configuración de zKillboard
+    zkill_min_value = Column(Float, default=0.0)                # Valor mínimo en ISK para notificar
+    zkill_show_losses = Column(Integer, default=1)              # 1 para mostrar pérdidas, 0 para no
+    zkill_show_kills = Column(Integer, default=1)               # 1 para mostrar kills, 0 para no
 
     # Roles
     role_verified = Column(BigInteger, nullable=True)           # Miembro verificado (acceso completo)
     role_not_verified = Column(BigInteger, nullable=True)       # Pendiente de verificación (acceso limitado)
     role_inactive = Column(BigInteger, nullable=True)           # Asignado tras +90 días sin actividad
     role_new_account = Column(BigInteger, nullable=True)        # Cuenta con menos de N días de antigüedad
+    role_auto_assign = Column(BigInteger, nullable=True)        # Rol asignado automáticamente al entrar
+
+
+class Warning(Base):
+    """
+    Tabla: warnings
+    Registra las advertencias dadas a los usuarios.
+    """
+    __tablename__ = "warnings"
+
+    id = Column(Integer, primary_key=True)
+    guild_id = Column(BigInteger, nullable=False)
+    user_id = Column(BigInteger, nullable=False)
+    moderator_id = Column(BigInteger, nullable=False)
+    reason = Column(String(500), nullable=False)
+    timestamp = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ZkillWatchlist(Base):
+    """
+    Tabla: zkill_watchlist
+    Entidades (personajes, corporaciones, alianzas) a monitorear en cada servidor.
+    """
+    __tablename__ = "zkill_watchlist"
+
+    id = Column(Integer, primary_key=True)
+    guild_id = Column(BigInteger, nullable=False)
+    entity_id = Column(BigInteger, nullable=False)
+    entity_type = Column(String(20), nullable=False)  # 'character', 'corporation', 'alliance'
+    entity_name = Column(String(255), nullable=True)  # Nombre guardado para mostrar en listas
 
 
 # ----------------------------------------------------------------
@@ -132,6 +167,72 @@ def update_guild_config(guild_id: int, **kwargs) -> GuildConfig:
         session.commit()
         session.refresh(config)
         return config
+
+
+def add_warning(guild_id: int, user_id: int, moderator_id: int, reason: str) -> Warning:
+    """Registra una nueva advertencia para un usuario."""
+    with SessionLocal() as session:
+        warning = Warning(
+            guild_id=guild_id,
+            user_id=user_id,
+            moderator_id=moderator_id,
+            reason=reason
+        )
+        session.add(warning)
+        session.commit()
+        session.refresh(warning)
+        return warning
+
+
+def get_user_warnings(guild_id: int, user_id: int) -> list[Warning]:
+    """Devuelve todas las advertencias de un usuario en un servidor específico."""
+    with SessionLocal() as session:
+        return session.query(Warning).filter_by(guild_id=guild_id, user_id=user_id).all()
+
+
+# ----------------------------------------------------------------
+#  FUNCIONES PARA ZKILLBOARD
+# ----------------------------------------------------------------
+
+def add_to_watchlist(guild_id: int, entity_id: int, entity_type: str, entity_name: str = None) -> ZkillWatchlist:
+    """Añade una entidad a la lista de seguimiento."""
+    with SessionLocal() as session:
+        # Evitar duplicados en el mismo guild
+        exists = session.query(ZkillWatchlist).filter_by(
+            guild_id=guild_id, entity_id=entity_id, entity_type=entity_type
+        ).first()
+        if exists:
+            return exists
+        
+        item = ZkillWatchlist(
+            guild_id=guild_id,
+            entity_id=entity_id,
+            entity_type=entity_type,
+            entity_name=entity_name
+        )
+        session.add(item)
+        session.commit()
+        session.refresh(item)
+        return item
+
+
+def remove_from_watchlist(guild_id: int, entity_id: int) -> bool:
+    """Elimina una entidad de la lista de seguimiento."""
+    with SessionLocal() as session:
+        item = session.query(ZkillWatchlist).filter_by(guild_id=guild_id, entity_id=entity_id).first()
+        if item:
+            session.delete(item)
+            session.commit()
+            return True
+        return False
+
+
+def get_watchlist(guild_id: int = None) -> list[ZkillWatchlist]:
+    """Devuelve la lista de seguimiento. Si guild_id es None, devuelve toda la tabla."""
+    with SessionLocal() as session:
+        if guild_id:
+            return session.query(ZkillWatchlist).filter_by(guild_id=guild_id).all()
+        return session.query(ZkillWatchlist).all()
 
 
 def init_db() -> None:

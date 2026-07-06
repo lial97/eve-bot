@@ -8,10 +8,11 @@ logger = logging.getLogger(__name__)
 # Documentación completa: https://esi.evetech.net/ui/
 # Si CCP cambia la versión de la API, solo hay que actualizar esta constante.
 ESI_BASE = "https://esi.evetech.net/latest"
+REDISQ_URL = "https://redisq.zkillboard.com/listen.php"
 
-# URL base de zKillboard para consultar killmails de la corporación.
-# No requiere autenticación para lecturas públicas.
-ZKILL_BASE = "https://zkillboard.com/api"
+# Caché en memoria para evitar consultas repetitivas a ESI
+# Estructura: { (entity_id, type): "Name" }
+_esi_cache = {}
 
 
 async def fetch_json(url: str, params: dict | None = None) -> dict | list | None:
@@ -85,8 +86,53 @@ async def fetch_zkill_recent(corp_id: int, limit: int = 25) -> list | None:
     Ojo: zKillboard tiene rate limit — no llamar más de 1 vez por minuto.
     Lo usa cogs/zkill.py en su tarea de polling programado con APScheduler.
     """
-    url = f"{ZKILL_BASE}/kills/corporationID/{corp_id}/limit/{limit}/"
+    url = f"https://zkillboard.com/api/kills/corporationID/{corp_id}/limit/{limit}/"
     return await fetch_json(url)
+
+
+async def fetch_redisq() -> dict | None:
+    """
+    Consulta el sistema RedisQ de zKillboard para obtener el siguiente killmail en la cola.
+    Retorna el diccionario 'package' si hay datos, o None si está vacío.
+    """
+    result = await fetch_json(REDISQ_URL)
+    if result and "package" in result:
+        return result["package"]
+    return None
+
+
+async def get_esi_name(entity_id: int, entity_type: str) -> str:
+    """
+    Obtiene el nombre de un personaje, corporación, alianza, sistema o tipo desde ESI.
+    entity_type puede ser: 'characters', 'corporations', 'alliances', 'systems', 'types'.
+    Utiliza caché en memoria para optimizar.
+    """
+    cache_key = (entity_id, entity_type)
+    if cache_key in _esi_cache:
+        return _esi_cache[cache_key]
+
+    # Mapeo de tipos a endpoints de ESI
+    endpoints = {
+        "character": f"characters/{entity_id}",
+        "corporation": f"corporations/{entity_id}",
+        "alliance": f"alliances/{entity_id}",
+        "system": f"universe/systems/{entity_id}",
+        "type": f"universe/types/{entity_id}",
+    }
+
+    endpoint = endpoints.get(entity_type)
+    if not endpoint:
+        return "Desconocido"
+
+    url = f"{ESI_BASE}/{endpoint}/"
+    data = await fetch_json(url)
+    
+    if data:
+        name = data.get("name") or data.get("character_name") or "Desconocido"
+        _esi_cache[cache_key] = name
+        return name
+    
+    return "Desconocido"
 
 
 def build_item_search_query(item_name: str) -> str:
