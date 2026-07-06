@@ -244,6 +244,7 @@ class Admin(commands.Cog):
 
     @app_commands.command(name="modulos")
     @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def modulos_slash(self, interaction: discord.Interaction):
         """/modulos — lista todos los módulos y su estado (solo administradores)."""
         modules = self._load_modules()
@@ -256,10 +257,11 @@ class Admin(commands.Cog):
                 value=f"{'✅ Activo' if enabled else '❌ Inactivo'} — {description}",
                 inline=False,
             )
-        await interaction.response.send_message(embed=embed)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @app_commands.command(name="recargar")
     @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def recargar_slash(self, interaction: discord.Interaction, module_name: str):
         """/recargar [módulo] — recarga o carga el cog en caliente."""
         if module_name not in MODULE_EXTENSIONS:
@@ -292,18 +294,19 @@ class Admin(commands.Cog):
 
     @app_commands.command(name="togglemodulo")
     @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def togglemodulo_slash(self, interaction: discord.Interaction, module_name: str):
         """/togglemodulo [módulo] — invierte el estado en modules.json. Requiere reinicio para aplicar."""
         modules = self._load_modules()
         normalized = self._normalize_module_name(module_name, modules)
         if normalized is None:
-            await interaction.response.send_message(f"No existe el módulo `{module_name}` en modules.json.")
+            await interaction.response.send_message(f"No existe el módulo `{module_name}` en modules.json.", ephemeral=True)
             return
 
         modules[normalized]["enabled"] = not modules[normalized].get("enabled", False)
         self._write_modules(modules)
         estado = "activado" if modules[normalized]["enabled"] else "desactivado"
-        await interaction.response.send_message(f"Módulo `{normalized}` {estado}. Reinicia el bot para aplicar el cambio.")
+        await interaction.response.send_message(f"Módulo `{normalized}` {estado}. Reinicia el bot para aplicar el cambio.", ephemeral=True)
 
     # -------------------------------------------------------------------------
     # Slash commands: grupo /config
@@ -311,6 +314,7 @@ class Admin(commands.Cog):
 
     @config.command(name="show")
     @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def config_show(self, interaction: discord.Interaction):
         """/config show — muestra todos los canales y roles configurados para este servidor."""
         config = get_or_create_guild_config(interaction.guild.id)
@@ -358,6 +362,7 @@ class Admin(commands.Cog):
 
     @config.command(name="channel")
     @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(channel_type="Tipo de canal a configurar", destination="Canal de texto donde se aplicará la configuración")
     @app_commands.choices(channel_type=[
         app_commands.Choice(name="Canal de bienvenida", value="welcome"),
@@ -385,10 +390,11 @@ class Admin(commands.Cog):
         }
         key_name = key_map.get(channel_type.value)
         update_guild_config(interaction.guild.id, **{key_name: destination.id})
-        await interaction.response.send_message(f"Canal de configuración actualizado: **{channel_type.name}** → {destination.mention}")
+        await interaction.response.send_message(f"Canal de configuración actualizado: **{channel_type.name}** → {destination.mention}", ephemeral=True)
 
     @config.command(name="role")
     @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(role_type="Tipo de rol a configurar", target_role="Rol a asignar")
     @app_commands.choices(role_type=[
         app_commands.Choice(name="Rol verificado", value="verified"),
@@ -411,10 +417,11 @@ class Admin(commands.Cog):
         }
         key_name = role_map.get(role_type.value)
         update_guild_config(interaction.guild.id, **{key_name: target_role.id})
-        await interaction.response.send_message(f"Rol actualizado: **{role_type.name}** → {target_role.mention}")
+        await interaction.response.send_message(f"Rol actualizado: **{role_type.name}** → {target_role.mention}", ephemeral=True)
 
     @config.command(name="module")
     @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(module_name="Nombre del módulo", action="Activar o desactivar el módulo")
     @app_commands.choices(action=[
         app_commands.Choice(name="Activar", value="enable"),
@@ -425,13 +432,13 @@ class Admin(commands.Cog):
         modules = self._load_modules()
         normalized = self._normalize_module_name(module_name, modules)
         if normalized is None:
-            await interaction.response.send_message("Ese módulo no existe en modules.json.")
+            await interaction.response.send_message("Ese módulo no existe en modules.json.", ephemeral=True)
             return
 
         desired_state = action.value == "enable"
         modules[normalized]["enabled"] = desired_state
         self._write_modules(modules)
-        await interaction.response.send_message(f"Módulo **{normalized}** {'activado' if desired_state else 'desactivado'}. Reinicia el bot para aplicar el cambio.")
+        await interaction.response.send_message(f"Módulo **{normalized}** {'activado' if desired_state else 'desactivado'}. Reinicia el bot para aplicar el cambio.", ephemeral=True)
 
     # -------------------------------------------------------------------------
     # Helpers internos para comandos de prefijo

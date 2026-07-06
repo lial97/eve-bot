@@ -68,6 +68,7 @@ class PrestigeCog(commands.Cog):
 
     @app_commands.command(name="prestigiodown", description="Penaliza a un usuario y aplica prestigio negativo (solo administradores)")
     @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def prestigiodown(self, interaction: discord.Interaction, member: discord.Member, *, reason: str = "Falta de conducta"):
         """
         Slash command: /prestigiodown @usuario [motivo]

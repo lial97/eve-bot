@@ -32,6 +32,24 @@ intents.message_content = True
 bot = commands.Bot(command_prefix=commands.when_mentioned, intents=intents)
 
 
+@bot.tree.error
+async def on_app_command_error(interaction: discord.Interaction, error: discord.app_commands.AppCommandError):
+    """
+    Handler global para slash commands. has_permissions() en cada comando lanza
+    MissingPermissions/CheckFailure cuando el usuario no tiene el rol requerido;
+    sin este handler Discord solo muestra "La aplicación no respondió".
+    """
+    if isinstance(error, (discord.app_commands.MissingPermissions, discord.app_commands.CheckFailure)):
+        message = "No tienes permisos suficientes para usar este comando."
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+        return
+
+    logging.exception("Error no controlado en slash command", exc_info=error)
+
+
 @bot.event
 async def on_ready():
     """Se ejecuta una sola vez cuando el bot se conecta a Discord."""

@@ -55,7 +55,7 @@ class Prices(commands.Cog):
         Slash command: /precio <item_name>
         Busca el item en EVE, consulta el mercado y muestra precios en un embed.
         """
-        await interaction.response.defer()
+        await interaction.response.defer(ephemeral=True)
         item = await self.find_item_type(item_name)
         if item is None:
             await interaction.followup.send("No encontré ese ítem en EVE.")

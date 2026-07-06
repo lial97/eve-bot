@@ -245,8 +245,9 @@ class Moderation(commands.Cog):
 
             await self._report(message, "Contenido sospechoso o spam detectado")
 
-    @app_commands.command(name="verify", description="Marca un usuario como verificado (solo administradores)")
-    @app_commands.default_permissions(administrator=True)
+    @app_commands.command(name="verify", description="Marca un usuario como verificado (staff)")
+    @app_commands.default_permissions(kick_members=True)
+    @app_commands.checks.has_permissions(kick_members=True)
     async def verify(self, interaction: discord.Interaction, member: discord.Member):
         """
         Slash command: /verify @usuario
@@ -282,8 +283,9 @@ class Moderation(commands.Cog):
         except discord.Forbidden:
             await interaction.response.send_message("Error de permisos al intentar gestionar los roles del usuario. Verifica mi posición en la lista de roles.", ephemeral=True)
 
-    @app_commands.command(name="unverify", description="Quita verificación a un usuario (solo administradores)")
-    @app_commands.default_permissions(administrator=True)
+    @app_commands.command(name="unverify", description="Quita verificación a un usuario (staff)")
+    @app_commands.default_permissions(kick_members=True)
+    @app_commands.checks.has_permissions(kick_members=True)
     async def unverify(self, interaction: discord.Interaction, member: discord.Member):
         """
         Slash command: /unverify @usuario
