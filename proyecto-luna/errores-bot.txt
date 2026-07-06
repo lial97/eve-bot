@@ -280,3 +280,38 @@ Calidad Profesional
 21. Revisar los baneos automaticos que hacen el bot . Ya que esta demaciado sensible con los links . 
     Elimina mensajes hasta de youtube.com . Tambien permitir con moderacion poner mensajes de codigos mientra se habla siempre y 
     cuando se pueda evitar las inyeciones de codigo 
+22. revisar la inegridad del codigo validar que todos lo comandos INFO:root:Comando sincronizado: /config
+INFO:root:Comando sincronizado: /help
+INFO:root:Comando sincronizado: /ayuda
+INFO:root:Comando sincronizado: /status
+INFO:root:Comando sincronizado: /estado
+INFO:root:Comando sincronizado: /modulos
+INFO:root:Comando sincronizado: /recargar
+INFO:root:Comando sincronizado: /sync
+INFO:root:Comando sincronizado: /togglemodulo
+INFO:root:Comando sincronizado: /welcome
+INFO:root:Comando sincronizado: /verify
+INFO:root:Comando sincronizado: /unverify
+INFO:root:Comando sincronizado: /warn
+INFO:root:Comando sincronizado: /warns
+INFO:root:Comando sincronizado: /kick
+INFO:root:Comando sincronizado: /ban
+INFO:root:Comando sincronizado: /softban
+INFO:root:Comando sincronizado: /unban
+INFO:root:Comando sincronizado: /timeout
+INFO:root:Comando sincronizado: /purge
+INFO:root:Comando sincronizado: /slowmode
+INFO:root:Comando sincronizado: /inactividad
+INFO:root:Comando sincronizado: /prestigiodown
+INFO:root:Comando sincronizado: /prestigio
+INFO:root:Comando sincronizado: /rankprestigio
+INFO:root:Comando sincronizado: /timestamp
+INFO:root:Comando sincronizado: /join
+INFO:root:Comando sincronizado: /leave
+INFO:root:Comando sincronizado: /play
+INFO:root:Comando sincronizado: /skip
+INFO:root:Comando sincronizado: /stop
+INFO:root:Comando sincronizado: /playlist
+INFO:root:Comando sincronizado: /autorole 
+
+y buscar rebundacia en el codigo    
