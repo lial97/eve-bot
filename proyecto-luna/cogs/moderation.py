@@ -156,8 +156,9 @@ class Moderation(commands.Cog):
 
             await self._report(message, "Contenido sospechoso o spam detectado")
 
-    @app_commands.command(name="verify", description="Marca un usuario como verificado (solo administradores)")
-    @app_commands.default_permissions(administrator=True)
+    @app_commands.command(name="verify", description="Marca un usuario como verificado (staff)")
+    @app_commands.default_permissions(kick_members=True)
+    @app_commands.checks.has_permissions(kick_members=True)
     async def verify(self, interaction: discord.Interaction, member: discord.Member):
         """
         Slash command: /verify @usuario
@@ -180,10 +181,11 @@ class Moderation(commands.Cog):
             if role_pending is not None:
                 await member.remove_roles(role_pending, reason="Usuario verificado por staff")
 
-        await interaction.response.send_message(f"{member.mention} ha sido marcado como verificado.")
+        await interaction.response.send_message(f"{member.mention} ha sido marcado como verificado.", ephemeral=True)
 
-    @app_commands.command(name="unverify", description="Quita verificación a un usuario (solo administradores)")
-    @app_commands.default_permissions(administrator=True)
+    @app_commands.command(name="unverify", description="Quita verificación a un usuario (staff)")
+    @app_commands.default_permissions(kick_members=True)
+    @app_commands.checks.has_permissions(kick_members=True)
     async def unverify(self, interaction: discord.Interaction, member: discord.Member):
         """
         Slash command: /unverify @usuario
@@ -205,10 +207,11 @@ class Moderation(commands.Cog):
             if role_verified is not None:
                 await member.remove_roles(role_verified, reason="Usuario desverificado")
 
-        await interaction.response.send_message(f"{member.mention} ha sido marcado como no verificado.")
+        await interaction.response.send_message(f"{member.mention} ha sido marcado como no verificado.", ephemeral=True)
 
     @app_commands.command(name="warn", description="Envía una advertencia a un usuario (moderadores)")
     @app_commands.default_permissions(kick_members=True)
+    @app_commands.checks.has_permissions(kick_members=True)
     @app_commands.describe(reason="Razón de la advertencia")
     async def warn(self, interaction: discord.Interaction, member: discord.Member, *, reason: str = "Sin razón proporcionada"):
         """

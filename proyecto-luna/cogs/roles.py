@@ -129,6 +129,7 @@ class Roles(commands.Cog):
 
     @app_commands.command(name="inactividad", description="Forza la revisión de inactividad manualmente")
     @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def inactivity(self, interaction: discord.Interaction):
         """
         Slash command: /inactividad

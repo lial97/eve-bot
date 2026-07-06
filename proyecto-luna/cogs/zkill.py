@@ -113,13 +113,15 @@ class Zkill(commands.Cog):
 
         await channel.send(embed=embed)
 
-    @app_commands.command(name="zkill", description="Forzar comprobación manual de killmails")
+    @app_commands.command(name="zkill", description="Forzar comprobación manual de killmails (solo administradores)")
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def manual_zkill(self, interaction: discord.Interaction):
         """
         Slash command: /zkill
         Fuerza una comprobación inmediata de killmails de la corporación.
         """
-        await interaction.response.defer()
+        await interaction.response.defer(ephemeral=True)
         await self.check_kills()
         await interaction.followup.send("Búsqueda completada.")
 

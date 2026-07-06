@@ -90,7 +90,7 @@ class FitAdvisor(commands.Cog):
             )
             return
 
-        await interaction.response.defer()
+        await interaction.response.defer(ephemeral=True)
         fit_text = await self._request_fit(ship_type, activity)
         if not fit_text:
             await interaction.followup.send("No se pudo generar el fit en este momento. Intenta de nuevo más tarde.")
