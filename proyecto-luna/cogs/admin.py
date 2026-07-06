@@ -7,6 +7,7 @@ from discord.ext import commands
 
 from config import MODULE_EXTENSIONS
 from database import get_or_create_guild_config, update_guild_config
+from utils.helpers import format_isk
 
 
 class ChannelTypeSelect(discord.ui.Select):
@@ -205,11 +206,13 @@ class Admin(commands.Cog):
         await interaction.response.send_message(f"No encontré un comando llamado `{command_name}`.")
 
     @app_commands.command(name="help")
+    @app_commands.default_permissions(administrator=True)
     async def help_slash(self, interaction: discord.Interaction, command_name: str | None = None):
         """/help [comando] — muestra ayuda general o detalles de un comando específico."""
         await self._send_help_embed(interaction, command_name)
 
     @app_commands.command(name="ayuda")
+    @app_commands.default_permissions(administrator=True)
     async def ayuda_slash(self, interaction: discord.Interaction, command_name: str | None = None):
         """Alias en español de /help."""
         await self._send_help_embed(interaction, command_name)
@@ -224,11 +227,13 @@ class Admin(commands.Cog):
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="status")
+    @app_commands.default_permissions(administrator=True)
     async def status_slash(self, interaction: discord.Interaction):
         """/status — muestra servidor y módulos activos."""
         await self._send_status_embed(interaction)
 
     @app_commands.command(name="estado")
+    @app_commands.default_permissions(administrator=True)
     async def estado_slash(self, interaction: discord.Interaction):
         """Alias en español de /status."""
         await self._send_status_embed(interaction)
@@ -256,17 +261,34 @@ class Admin(commands.Cog):
     @app_commands.command(name="recargar")
     @app_commands.default_permissions(administrator=True)
     async def recargar_slash(self, interaction: discord.Interaction, module_name: str):
-        """/recargar [módulo] — recarga el cog en caliente. El módulo debe estar en MODULE_EXTENSIONS."""
+        """/recargar [módulo] — recarga o carga el cog en caliente."""
         if module_name not in MODULE_EXTENSIONS:
-            await interaction.response.send_message(f"No existe el módulo `{module_name}`.")
+            await interaction.response.send_message(f"No existe el módulo `{module_name}`.", ephemeral=True)
             return
 
         extension_path = MODULE_EXTENSIONS[module_name]
         try:
-            await self.bot.reload_extension(extension_path)
-            await interaction.response.send_message(f"Módulo `{module_name}` recargado correctamente.")
+            try:
+                await self.bot.reload_extension(extension_path)
+                msg = f"✅ Módulo `{module_name}` recargado correctamente."
+            except commands.ExtensionNotLoaded:
+                await self.bot.load_extension(extension_path)
+                msg = f"✅ Módulo `{module_name}` cargado correctamente por primera vez."
+            
+            await interaction.response.send_message(msg, ephemeral=True)
         except Exception as error:
-            await interaction.response.send_message(f"Error recargando `{module_name}`: {error}")
+            await interaction.response.send_message(f"❌ Error cargando/recargando `{module_name}`: {error}", ephemeral=True)
+
+    @app_commands.command(name="sync")
+    @app_commands.default_permissions(administrator=True)
+    async def sync_slash(self, interaction: discord.Interaction):
+        """/sync — sincroniza manualmente los comandos de barra con Discord."""
+        await interaction.response.defer(ephemeral=True)
+        try:
+            synced = await self.bot.tree.sync()
+            await interaction.followup.send(f"✅ Se han sincronizado {len(synced)} comandos globalmente. Recuerda que la propagación de Discord puede tardar un poco.", ephemeral=True)
+        except Exception as e:
+            await interaction.followup.send(f"❌ Error al sincronizar: {e}", ephemeral=True)
 
     @app_commands.command(name="togglemodulo")
     @app_commands.default_permissions(administrator=True)
@@ -294,21 +316,44 @@ class Admin(commands.Cog):
         config = get_or_create_guild_config(interaction.guild.id)
         embed = discord.Embed(
             title="Configuración del servidor",
-            description="Valores configurados actualmente para este servidor.",
+            description="Valores configurados actualmente para este servidor y estado de módulos.",
             color=discord.Color.green(),
         )
-        embed.add_field(name="Canal de bienvenida", value=str(config.welcome_channel or "No configurado"), inline=False)
-        embed.add_field(name="Canal de moderación", value=str(config.mod_logs_channel or "No configurado"), inline=False)
-        embed.add_field(name="Canal de verificación", value=str(config.verification_channel or "No configurado"), inline=False)
-        embed.add_field(name="Canal de killmails", value=str(config.killmails_channel or "No configurado"), inline=False)
-        embed.add_field(name="Canal de anuncios", value=str(config.announcements_channel or "No configurado"), inline=False)
-        embed.add_field(name="Canal de logs de config", value=str(config.config_logs_channel or "No configurado"), inline=False)
-        embed.add_field(name="Canal de logs de admin", value=str(config.admin_logs_channel or "No configurado"), inline=False)
-        embed.add_field(name="Rol verificado", value=str(config.role_verified or "No configurado"), inline=False)
-        embed.add_field(name="Rol no verificado", value=str(config.role_not_verified or "No configurado"), inline=False)
-        embed.add_field(name="Rol inactivo", value=str(config.role_inactive or "No configurado"), inline=False)
-        embed.add_field(name="Rol cuenta nueva", value=str(config.role_new_account or "No configurado"), inline=False)
-        embed.add_field(name="Rol auto-asignado", value=str(config.role_auto_assign or "No configurado"), inline=False)
+
+        def fmt_ch(ch_id): return f"<#{ch_id}>" if ch_id else "❌ No configurado"
+        def fmt_role(r_id): return f"<@&{r_id}>" if r_id else "❌ No configurado"
+        def fmt_bool(val): return "✅ Sí" if val else "❌ No"
+
+        # Canales
+        embed.add_field(name="Canal de bienvenida", value=fmt_ch(config.welcome_channel), inline=True)
+        embed.add_field(name="Canal de moderación", value=fmt_ch(config.mod_logs_channel), inline=True)
+        embed.add_field(name="Canal de verificación", value=fmt_ch(config.verification_channel), inline=True)
+        embed.add_field(name="Canal de killmails", value=fmt_ch(config.killmails_channel), inline=True)
+        embed.add_field(name="Canal de anuncios", value=fmt_ch(config.announcements_channel), inline=True)
+        embed.add_field(name="Canal de logs de config", value=fmt_ch(config.config_logs_channel), inline=True)
+        embed.add_field(name="Canal de logs de admin", value=fmt_ch(config.admin_logs_channel), inline=True)
+
+        # Roles
+        embed.add_field(name="Rol verificado", value=fmt_role(config.role_verified), inline=True)
+        embed.add_field(name="Rol no verificado", value=fmt_role(config.role_not_verified), inline=True)
+        embed.add_field(name="Rol inactivo", value=fmt_role(config.role_inactive), inline=True)
+        embed.add_field(name="Rol cuenta nueva", value=fmt_role(config.role_new_account), inline=True)
+        embed.add_field(name="Rol auto-asignado", value=fmt_role(config.role_auto_assign), inline=True)
+
+        # Configuración adicional
+        embed.add_field(name="zKill Valor Mín.", value=format_isk(config.zkill_min_value), inline=True)
+        embed.add_field(name="zKill Kills/Losses", value=f"{fmt_bool(config.zkill_show_kills)} / {fmt_bool(config.zkill_show_losses)}", inline=True)
+        embed.add_field(name="Bienvenida Activa", value=fmt_bool(config.welcome_enabled), inline=True)
+
+        # Módulos (modules.json)
+        modules = self._load_modules()
+        module_list = []
+        for name, info in modules.items():
+            status = "✅" if info.get("enabled") else "❌"
+            module_list.append(f"{status} **{name}**")
+        
+        embed.add_field(name="Módulos del Bot", value="\n".join(module_list) or "Ninguno", inline=False)
+        
         await interaction.response.send_message(embed=embed)
 
     @config.command(name="channel")
@@ -415,6 +460,7 @@ class Admin(commands.Cog):
         embed.add_field(name="Rol inactivo", value=str(config.role_inactive or "No configurado"), inline=False)
         embed.add_field(name="Rol cuenta nueva", value=str(config.role_new_account or "No configurado"), inline=False)
         embed.add_field(name="Rol auto-asignado", value=str(config.role_auto_assign or "No configurado"), inline=False)
+        embed.add_field(name="Bienvenida Activa", value="Sí" if config.welcome_enabled else "No", inline=False)
         await ctx.send(embed=embed)
 
     async def _set_setting(self, ctx: commands.Context, category: str, setting: str, value: str):

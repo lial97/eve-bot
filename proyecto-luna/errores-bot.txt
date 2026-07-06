@@ -123,12 +123,13 @@ hola el dia <t:111111111:(Depende que formato eligio el usuario ) > se hara una 
 
 3 --- ZKILL [ RESUELTA ]
 Se ha implementado el módulo de zKillboard avanzado con las siguientes características:
-- Integración con RedisQ para notificaciones en tiempo real.
+- Integración con Websocket para notificaciones en tiempo real (Migrado desde RedisQ).
 - Soporte para múltiples corporaciones, alianzas y personajes por servidor.
 - Enriquecimiento de datos (nombres, naves, sistemas) mediante la API ESI con caché.
 - Comandos: /corporacion, /alianza, /zkill add_char, /zkill list, /zkill remove, /zkill config.
 - Filtros configurables por servidor: valor mínimo en ISK, mostrar kills/pérdidas.
 - Embeds detallados con miniaturas de naves y enlaces directos.
+- NOTA: En Julio 2026 se migró de RedisQ a Websocket debido al cierre del servicio antiguo.
 
 
 4 --- CONFIGURACION DE GESTION DE USUARIOS [ RESUELTA ]
@@ -142,9 +143,10 @@ Summary:
 - Actualizado el sistema de configuración (/config) para gestionar los nuevos canales y roles.
 
 Changes:
-- Modificado proyecto-luna/database.py: Nueva tabla Warning y columnas en GuildConfig.
-- Modificado proyecto-luna/cogs/admin.py: Soporte para admin_logs y role_auto_assign.
+- Modificado proyecto-luna/database.py: Nueva tabla Warning y columnas en GuildConfig. Se añadió auto-migración en init_db().
+- Modificado proyecto-luna/cogs/admin.py: Soporte para admin_logs y role_auto_assign. Actualizado /config show.
 - Modificado proyecto-luna/cogs/moderation.py: Rediseño total con nuevos comandos y listeners de eventos.
+- CORRECCIÓN: Se aplicó fix manual para las columnas faltantes en la DB que causaban OperationalError.
 
 ---
 

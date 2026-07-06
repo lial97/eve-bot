@@ -39,8 +39,10 @@ async def on_ready():
     try:
         # tree.sync() registra los slash commands en Discord.
         # Puede tardar hasta 1 hora en propagarse globalmente la primera vez.
-        await bot.tree.sync()
-        logging.info("Slash commands sincronizados correctamente.")
+        synced = await bot.tree.sync()
+        logging.info("Slash commands sincronizados correctamente: %d comandos registrados.", len(synced))
+        for cmd in synced:
+            logging.info("Comando sincronizado: /%s", cmd.name)
     except Exception as error:
         logging.exception("Error sincronizando los slash commands: %s", error)
 

@@ -75,4 +75,5 @@ MODULE_EXTENSIONS = {
     "prices":     "cogs.prices",      # Consulta de precios de items en EVE Online
     "events_eve": "cogs.events_eve",  # Noticias y eventos oficiales de EVE Online
     "fit_advisor":"cogs.fit_advisor", # Consejos de fit con Claude AI (Anthropic)
+    "autorole":   "cogs.autorole",    # Asignación automática de roles a nuevos miembros
 }

@@ -83,6 +83,11 @@ class GuildConfig(Base):
     announcements_channel = Column(BigInteger, nullable=True)   # Anuncios y noticias de EVE
     config_logs_channel = Column(BigInteger, nullable=True)     # Logs de cambios de configuración
     admin_logs_channel = Column(BigInteger, nullable=True)      # Logs detallados para administradores
+    
+    # Bienvenida personalizada
+    welcome_message = Column(String(2000), nullable=True)       # Mensaje personalizado
+    welcome_enabled = Column(Integer, default=0)                # 1 para activado, 0 para desactivado
+    
     # Configuración de zKillboard
     zkill_min_value = Column(Float, default=0.0)                # Valor mínimo en ISK para notificar
     zkill_show_losses = Column(Integer, default=1)              # 1 para mostrar pérdidas, 0 para no
@@ -94,6 +99,8 @@ class GuildConfig(Base):
     role_inactive = Column(BigInteger, nullable=True)           # Asignado tras +90 días sin actividad
     role_new_account = Column(BigInteger, nullable=True)        # Cuenta con menos de N días de antigüedad
     role_auto_assign = Column(BigInteger, nullable=True)        # Rol asignado automáticamente al entrar
+    created_at = Column(DateTime, default=datetime.utcnow)      # Fecha de creación de la config
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow) # Última actualización
 
 
 class Warning(Base):
@@ -243,3 +250,31 @@ def init_db() -> None:
     Para agregar una tabla nueva: define la clase aquí y vuelve a correr el bot.
     """
     Base.metadata.create_all(engine)
+    
+    # Migraciones manuales para columnas que se agregaron después de la creación inicial
+    # SQLAlchemy Base.metadata.create_all() NO agrega columnas a tablas existentes.
+    with engine.connect() as conn:
+        columns_to_add = [
+            ("guild_config", "admin_logs_channel", "BIGINT"),
+            ("guild_config", "zkill_min_value", "FLOAT DEFAULT 0.0"),
+            ("guild_config", "zkill_show_losses", "INTEGER DEFAULT 1"),
+            ("guild_config", "zkill_show_kills", "INTEGER DEFAULT 1"),
+            ("guild_config", "role_auto_assign", "BIGINT"),
+            ("guild_config", "welcome_message", "TEXT"),
+            ("guild_config", "welcome_enabled", "INTEGER DEFAULT 0"),
+            ("guild_config", "created_at", "DATETIME"),
+            ("guild_config", "updated_at", "DATETIME"),
+        ]
+        
+        for table, column, col_type in columns_to_add:
+            try:
+                # SQLite no soporta IF NOT EXISTS en ALTER TABLE ADD COLUMN de forma directa
+                # así que intentamos ejecutarlo y capturamos el error si la columna ya existe.
+                # conn.execute() requiere un objeto text() en SQLAlchemy 2.0+
+                from sqlalchemy import text
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}"))
+                conn.commit()
+                print(f"Columna '{column}' agregada a la tabla '{table}'.")
+            except Exception:
+                # Si la columna ya existe, SQLite lanzará un error que ignoramos.
+                pass

@@ -11,52 +11,64 @@ from database import (
     get_or_create_guild_config, update_guild_config,
     add_to_watchlist, remove_from_watchlist, get_watchlist
 )
-from utils.eve_api import fetch_redisq, get_esi_name
+from utils.eve_api import ZKILL_WS_URL, get_esi_name
 from utils.helpers import format_isk
 
 logger = logging.getLogger(__name__)
 
 class Zkill(commands.Cog):
     """
-    Módulo avanzado de zKillboard con soporte para RedisQ, listas de seguimiento múltiples
+    Módulo avanzado de zKillboard con soporte para Websockets, listas de seguimiento múltiples
     y enriquecimiento de datos vía ESI.
     """
 
     def __init__(self, bot):
         self.bot = bot
         self.processed_kills = set()  # Cache simple de IDs procesados en esta sesión
-        self.redisq_task.start()
+        self.killstream_task = self.bot.loop.create_task(self.run_killstream())
 
     def cog_unload(self):
-        self.redisq_task.cancel()
+        self.killstream_task.cancel()
 
-    @tasks.loop(seconds=1)
-    async def redisq_task(self):
+    async def run_killstream(self):
         """
-        Bucle de polling continuo para RedisQ.
+        Bucle de conexión persistente al Websocket de zKillboard.
         """
-        try:
-            package = await fetch_redisq()
-            if not package:
-                return
+        await self.bot.wait_until_ready()
+        
+        while not self.bot.is_closed():
+            try:
+                import aiohttp
+                async with aiohttp.ClientSession() as session:
+                    async with session.ws_connect(ZKILL_WS_URL, timeout=30) as ws:
+                        logger.info("Conectado al Websocket de zKillboard.")
+                        # Suscribirse al canal global de killmails
+                        await ws.send_json({"action": "sub", "channel": "killstream"})
+                        
+                        async for msg in ws:
+                            if msg.type == aiohttp.WSMsgType.TEXT:
+                                data = msg.json()
+                                kill_id = data.get("killID")
+                                
+                                if not kill_id or kill_id in self.processed_kills:
+                                    continue
 
-            killmail = package.get("killmail", {})
-            zkb = package.get("zkb", {})
-            kill_id = package.get("killID")
+                                self.processed_kills.add(kill_id)
+                                if len(self.processed_kills) > 1000:
+                                    # Mantener el set pequeño: rotar los más antiguos
+                                    # En un set no hay orden, pero esto evita crecimiento infinito
+                                    self.processed_kills = set(list(self.processed_kills)[-500:])
 
-            if not kill_id or kill_id in self.processed_kills:
-                return
-
-            self.processed_kills.add(kill_id)
-            # Mantener el set pequeño
-            if len(self.processed_kills) > 1000:
-                self.processed_kills.clear()
-
-            await self.process_killmail(kill_id, killmail, zkb)
-
-        except Exception as e:
-            logger.error(f"Error en redisq_task: {e}")
-            await asyncio.sleep(5)  # Esperar un poco antes de reintentar si hay error
+                                await self.process_killmail(kill_id, data.get("killmail", {}), data.get("zkb", {}))
+                            
+                            elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                                logger.warning("Websocket de zKillboard cerrado o con error. Reconectando...")
+                                break
+            except Exception as e:
+                logger.error(f"Error en run_killstream: {e}")
+            
+            # Esperar 10 segundos antes de intentar reconectar para no saturar
+            await asyncio.sleep(10)
 
     async def process_killmail(self, kill_id: int, killmail: dict, zkb: dict):
         """
@@ -169,7 +181,7 @@ class Zkill(commands.Cog):
         embed.add_field(name="Valor", value=format_isk(value), inline=True)
         embed.add_field(name="Atacantes", value=str(attackers_count), inline=True)
         
-        embed.set_footer(text=f"ID: {kill_id} | zKillboard RedisQ")
+        embed.set_footer(text=f"ID: {kill_id} | zKillboard Websocket")
         
         await channel.send(embed=embed)
 
@@ -180,7 +192,7 @@ class Zkill(commands.Cog):
     zkill_group = app_commands.Group(name="zkill", description="Gestión de notificaciones de zKillboard")
 
     @zkill_group.command(name="config", description="Configura los filtros de zKillboard")
-    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.default_permissions(administrator=True)
     async def zkill_config(self, interaction: discord.Interaction, 
                            min_isk: float = None, 
                            show_kills: bool = None, 
@@ -204,7 +216,7 @@ class Zkill(commands.Cog):
 
     @app_commands.command(name="corporacion", description="Añade una corporación a la lista de seguimiento de zKill")
     @app_commands.describe(corp_id="ID numérico de la corporación")
-    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.default_permissions(administrator=True)
     async def add_corp(self, interaction: discord.Interaction, corp_id: int):
         config = get_or_create_guild_config(interaction.guild.id)
         if not config.killmails_channel:
@@ -219,7 +231,7 @@ class Zkill(commands.Cog):
 
     @app_commands.command(name="alianza", description="Añade una alianza a la lista de seguimiento de zKill")
     @app_commands.describe(alliance_id="ID numérico de la alianza")
-    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.default_permissions(administrator=True)
     async def add_alliance(self, interaction: discord.Interaction, alliance_id: int):
         config = get_or_create_guild_config(interaction.guild.id)
         if not config.killmails_channel:
@@ -234,7 +246,7 @@ class Zkill(commands.Cog):
 
     @zkill_group.command(name="add_char", description="Añade un personaje a la lista de seguimiento")
     @app_commands.describe(char_id="ID numérico del personaje")
-    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.default_permissions(administrator=True)
     async def add_char(self, interaction: discord.Interaction, char_id: int):
         config = get_or_create_guild_config(interaction.guild.id)
         if not config.killmails_channel:
@@ -248,6 +260,7 @@ class Zkill(commands.Cog):
         await interaction.followup.send(f"Personaje **{name}** ({char_id}) añadido a la lista de seguimiento.")
 
     @zkill_group.command(name="list", description="Muestra la lista de seguimiento de este servidor")
+    @app_commands.default_permissions(administrator=True)
     async def list_watchlist(self, interaction: discord.Interaction):
         watchlist = get_watchlist(interaction.guild.id)
         if not watchlist:
@@ -266,7 +279,7 @@ class Zkill(commands.Cog):
 
     @zkill_group.command(name="remove", description="Elimina una entidad de la lista de seguimiento")
     @app_commands.describe(entity_id="ID numérico a eliminar")
-    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.default_permissions(administrator=True)
     async def remove_watchlist(self, interaction: discord.Interaction, entity_id: int):
         if remove_from_watchlist(interaction.guild.id, entity_id):
             await interaction.response.send_message(f"ID {entity_id} eliminado de la lista.", ephemeral=True)

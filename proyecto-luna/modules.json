@@ -29,11 +29,11 @@
       "category": "entretenimiento"
     },
     "zkill": {
-      "enabled": true,
+      "enabled": false,
       "category": "eve_online"
     },
     "prices": {
-      "enabled": true,
+      "enabled": false,
       "category": "eve_online"
     },
     "events_eve": {
@@ -43,6 +43,10 @@
     "fit_advisor": {
       "enabled": false,
       "category": "eve_online"
+    },
+    "autorole": {
+      "enabled": true,
+      "category": "comunidad"
     }
   }
 }

@@ -8,7 +8,10 @@ logger = logging.getLogger(__name__)
 # Documentación completa: https://esi.evetech.net/ui/
 # Si CCP cambia la versión de la API, solo hay que actualizar esta constante.
 ESI_BASE = "https://esi.evetech.net/latest"
-REDISQ_URL = "https://redisq.zkillboard.com/listen.php"
+
+# URL del Websocket de zKillboard para notificaciones en tiempo real.
+# Reemplaza al antiguo sistema RedisQ que fue sunsetted.
+ZKILL_WS_URL = "wss://zkillboard.com/websocket/"
 
 # Caché en memoria para evitar consultas repetitivas a ESI
 # Estructura: { (entity_id, type): "Name" }
@@ -90,15 +93,6 @@ async def fetch_zkill_recent(corp_id: int, limit: int = 25) -> list | None:
     return await fetch_json(url)
 
 
-async def fetch_redisq() -> dict | None:
-    """
-    Consulta el sistema RedisQ de zKillboard para obtener el siguiente killmail en la cola.
-    Retorna el diccionario 'package' si hay datos, o None si está vacío.
-    """
-    result = await fetch_json(REDISQ_URL)
-    if result and "package" in result:
-        return result["package"]
-    return None
 
 
 async def get_esi_name(entity_id: int, entity_type: str) -> str:
