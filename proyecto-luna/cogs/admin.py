@@ -382,9 +382,11 @@ class Admin(commands.Cog):
     async def config_show(self, interaction: discord.Interaction):
         """/config show — muestra todos los canales y roles configurados para este servidor."""
         config = get_or_create_guild_config(interaction.guild.id)
+        modules = self._load_modules()
+        
         embed = discord.Embed(
             title="Configuración del servidor",
-            description="Valores configurados actualmente para este servidor y estado de módulos.",
+            description="Valores configurados actualmente para este servidor (solo módulos activos).",
             color=discord.Color.green(),
         )
 
@@ -392,34 +394,43 @@ class Admin(commands.Cog):
         def fmt_role(r_id): return f"<@&{r_id}>" if r_id else "❌ No configurado"
         def fmt_bool(val): return "✅ Sí" if val else "❌ No"
 
-        # Canales
-        embed.add_field(name="Canal de bienvenida", value=fmt_ch(config.welcome_channel), inline=True)
-        embed.add_field(name="Canal de moderación", value=fmt_ch(config.mod_logs_channel), inline=True)
-        embed.add_field(name="Canal de verificación", value=fmt_ch(config.verification_channel), inline=True)
-        embed.add_field(name="Canal de killmails", value=fmt_ch(config.killmails_channel), inline=True)
-        embed.add_field(name="Canal de anuncios", value=fmt_ch(config.announcements_channel), inline=True)
+        # Canales base (siempre se muestran)
         embed.add_field(name="Canal de logs de config", value=fmt_ch(config.config_logs_channel), inline=True)
         embed.add_field(name="Canal de logs de admin", value=fmt_ch(config.admin_logs_channel), inline=True)
 
-        # Roles
-        embed.add_field(name="Rol verificado", value=fmt_role(config.role_verified), inline=True)
-        embed.add_field(name="Rol no verificado", value=fmt_role(config.role_not_verified), inline=True)
-        embed.add_field(name="Rol inactivo", value=fmt_role(config.role_inactive), inline=True)
-        embed.add_field(name="Rol cuenta nueva", value=fmt_role(config.role_new_account), inline=True)
-        embed.add_field(name="Rol auto-asignado", value=fmt_role(config.role_auto_assign), inline=True)
+        # Módulo de Bienvenida
+        if modules.get("welcome", {}).get("enabled"):
+            embed.add_field(name="Canal de bienvenida", value=fmt_ch(config.welcome_channel), inline=True)
+            embed.add_field(name="Bienvenida Activa", value=fmt_bool(config.welcome_enabled), inline=True)
 
-        # Configuración adicional
-        embed.add_field(name="zKill Valor Mín.", value=format_isk(config.zkill_min_value), inline=True)
-        embed.add_field(name="zKill Kills/Losses", value=f"{fmt_bool(config.zkill_show_kills)} / {fmt_bool(config.zkill_show_losses)}", inline=True)
-        embed.add_field(name="Bienvenida Activa", value=fmt_bool(config.welcome_enabled), inline=True)
+        # Módulo de Moderación
+        if modules.get("moderation", {}).get("enabled"):
+            embed.add_field(name="Canal de moderación", value=fmt_ch(config.mod_logs_channel), inline=True)
+            embed.add_field(name="Canal de verificación", value=fmt_ch(config.verification_channel), inline=True)
+            embed.add_field(name="AutoMod Activo", value=fmt_bool(config.automod_enabled), inline=True)
+            embed.add_field(name="Umbrales (W/D/T)", value=f"{config.automod_threshold_warn}/{config.automod_threshold_delete}/{config.automod_threshold_timeout}", inline=True)
+            embed.add_field(name="Timeout AutoMod", value=f"{config.automod_timeout_duration} min", inline=True)
 
-        # AutoModeración
-        embed.add_field(name="AutoMod Activo", value=fmt_bool(config.automod_enabled), inline=True)
-        embed.add_field(name="Umbrales (W/D/T)", value=f"{config.automod_threshold_warn}/{config.automod_threshold_delete}/{config.automod_threshold_timeout}", inline=True)
-        embed.add_field(name="Timeout AutoMod", value=f"{config.automod_timeout_duration} min", inline=True)
+        # Módulo EVE Online
+        if modules.get("eve_online", {}).get("enabled"):
+            embed.add_field(name="Canal de killmails", value=fmt_ch(config.killmails_channel), inline=True)
+            embed.add_field(name="Canal de anuncios", value=fmt_ch(config.announcements_channel), inline=True)
+            embed.add_field(name="zKill Valor Mín.", value=format_isk(config.zkill_min_value), inline=True)
+            embed.add_field(name="zKill Kills/Losses", value=f"{fmt_bool(config.zkill_show_kills)} / {fmt_bool(config.zkill_show_losses)}", inline=True)
 
-        # Módulos (modules.json)
-        modules = self._load_modules()
+        # Roles (se muestran si los módulos correspondientes están activos)
+        if modules.get("moderation", {}).get("enabled"):
+            embed.add_field(name="Rol verificado", value=fmt_role(config.role_verified), inline=True)
+            embed.add_field(name="Rol no verificado", value=fmt_role(config.role_not_verified), inline=True)
+            embed.add_field(name="Rol cuenta nueva", value=fmt_role(config.role_new_account), inline=True)
+        
+        if modules.get("roles", {}).get("enabled"):
+            embed.add_field(name="Rol inactivo", value=fmt_role(config.role_inactive), inline=True)
+            
+        if modules.get("autorole", {}).get("enabled"):
+            embed.add_field(name="Rol auto-asignado", value=fmt_role(config.role_auto_assign), inline=True)
+
+        # Módulos del Bot (siempre se muestran la lista completa ✅/❌)
         module_list = []
         for name, info in modules.items():
             status = "✅" if info.get("enabled") else "❌"

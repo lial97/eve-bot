@@ -16,6 +16,19 @@ load_dotenv(Path(__file__).parent / ".env")
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
 
 # ----------------------------------------------------------------
+#  IDENTIFICACIÓN ANTE APIs EXTERNAS
+# ----------------------------------------------------------------
+
+# zKillboard EXIGE un User-Agent identificable en cada request (REST y Websocket) —
+# ver https://github.com/zKillboard/zKillboard/wiki/API-(Killmails).
+# Sin esto, Cloudflare/zKillboard puede devolver 403 al conectar.
+# Cámbialo por algo que te identifique de verdad (nombre del bot + un contacto real).
+BOT_USER_AGENT = os.getenv(
+    "BOT_USER_AGENT",
+    "LunaBot/1.0 (Discord bot; contacto: configura BOT_USER_AGENT en tu .env)",
+)
+
+# ----------------------------------------------------------------
 #  BASE DE DATOS
 # ----------------------------------------------------------------
 
@@ -44,17 +57,17 @@ INACTIVITY_DAYS = int(os.getenv("INACTIVITY_DAYS", "90"))
 #  EVE ONLINE
 # ----------------------------------------------------------------
 
-# ID de la corporación en EVE Online. Lo usa cogs/zkill.py para filtrar
+# ID de la corporación en EVE Online. Lo usa cogs/eve_online/zkill.py para filtrar
 # solo los killmails que pertenecen a la corp.
 # Se convierte a int solo si el valor existe, para no crashear si no está en .env.
 EVE_CORP_ID = int(os.getenv("EVE_CORP_ID")) if os.getenv("EVE_CORP_ID") else None
 
 # ID de la región de Jita (el hub principal de mercado en EVE).
-# Lo usa cogs/prices.py para consultar precios. 10000002 = The Forge (región de Jita).
+# Lo usa cogs/eve_online/prices.py para consultar precios. 10000002 = The Forge (región de Jita).
 EVE_REGION_JITA = int(os.getenv("EVE_REGION_JITA", "10000002"))
 
 # API key de Anthropic para el fit advisor con Claude AI.
-# Solo necesaria si el módulo fit_advisor está habilitado en modules.json.
+# Solo necesaria si el módulo eve_online está habilitado en modules.json.
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 
 # ----------------------------------------------------------------
@@ -81,10 +94,7 @@ MODULE_EXTENSIONS = {
     "prestige":   "cogs.prestige",    # Sistema de prestigio y auto-ban en -10 puntos
     "timestamps": "cogs.timestamps",  # Generador de timestamps de Discord
     "music":      "cogs.music",       # Reproducción de música de YouTube con yt-dlp
-    "zkill":      "cogs.zkill",       # Notificaciones de killmails desde zKillboard
-    "prices":     "cogs.prices",      # Consulta de precios de items en EVE Online
-    "events_eve": "cogs.events_eve",  # Noticias y eventos oficiales de EVE Online
-    "fit_advisor":"cogs.fit_advisor", # Consejos de fit con Claude AI (Anthropic)
+    "eve_online": "cogs.eve_online",  # Módulo unificado de EVE Online
     "autorole":   "cogs.autorole",    # Asignación automática de roles a nuevos miembros
     "lunagg":     "cogs.lunaGG",      # Estadísticas de LoL, TFT y PUBG
 }

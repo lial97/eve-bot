@@ -2,6 +2,8 @@ import aiohttp
 import logging
 from urllib.parse import quote_plus
 
+from config import BOT_USER_AGENT
+
 logger = logging.getLogger(__name__)
 
 # URL base de la API oficial de EVE Online (ESI = EVE Swagger Interface)
@@ -10,8 +12,27 @@ logger = logging.getLogger(__name__)
 ESI_BASE = "https://esi.evetech.net/latest"
 
 # URL del Websocket de zKillboard para notificaciones en tiempo real.
-# Reemplaza al antiguo sistema RedisQ que fue sunsetted.
+# NOTA: en la práctica varios clientes de terceros (no solo el nuestro) han reportado
+# que Cloudflare bloquea este websocket por "fingerprint" de cliente no-navegador,
+# independiente de los headers que se manden. Por eso el cog zkill usa R2Z2 (abajo)
+# como mecanismo principal, no este websocket.
 ZKILL_WS_URL = "wss://zkillboard.com/websocket/"
+
+# R2Z2: mecanismo ACTUAL de zKillboard para iterar killmails casi en tiempo real.
+# Reemplaza tanto al websocket como a RedisQ, que zKillboard dio de baja (el repo oficial
+# github.com/zKillboard/RedisQ está archivado, y zkillredisq.stream ya no resuelve).
+# Documentación: https://github.com/zKillboard/zKillboard/wiki/API-(R2Z2)
+# Funciona por secuencia numérica global (no por queueID): se pide sequence.json para
+# saber en qué número va la última killmail, y luego se piden los archivos {N}.json
+# uno por uno, incrementando. No requiere estado/sesión del lado del servidor.
+ZKILL_R2Z2_BASE = "https://r2z2.zkillboard.com/ephemeral"
+
+# Header requerido por zKillboard (y recomendado por ESI) en cada request.
+# Sin User-Agent identificable, zKillboard puede responder 403 (bloqueo de Cloudflare).
+DEFAULT_HEADERS = {
+    "User-Agent": BOT_USER_AGENT,
+    "Accept-Encoding": "gzip",
+}
 
 # Caché en memoria para evitar consultas repetitivas a ESI
 # Estructura: { (entity_id, type): "Name" }
@@ -26,7 +47,7 @@ async def fetch_json(url: str, params: dict | None = None) -> dict | list | None
     timeout=20 evita que el bot se quede colgado esperando una API lenta.
     """
     async with aiohttp.ClientSession() as session:
-        async with session.get(url, params=params, timeout=20) as response:
+        async with session.get(url, params=params, headers=DEFAULT_HEADERS, timeout=20) as response:
             if response.status != 200:
                 body = await response.text()
                 logger.warning(

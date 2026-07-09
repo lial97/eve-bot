@@ -3,6 +3,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
+import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
@@ -12,10 +13,11 @@ from database import (
     add_to_watchlist, remove_from_watchlist, get_watchlist
 )
 from services.logging_service import LoggingService
-from utils.eve_api import ZKILL_WS_URL, get_esi_name
+from utils.eve_api import ZKILL_R2Z2_BASE, get_esi_name, DEFAULT_HEADERS
 from utils.helpers import format_isk
 
 logger = logging.getLogger(__name__)
+
 
 class Zkill(commands.Cog):
     """
@@ -26,50 +28,127 @@ class Zkill(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.processed_kills = set()  # Cache simple de IDs procesados en esta sesión
-        self.killstream_task = self.bot.loop.create_task(self.run_killstream())
+        self.killstream_task = None
+
+    async def cog_load(self):
+        """
+        Se ejecuta cuando el cog se añade al bot, ya dentro de un contexto async con
+        el event loop corriendo. NO usamos self.bot.loop.create_task aquí: en discord.py
+        2.x, bot.loop no está disponible hasta que bot.start()/connect() arrancan, y
+        main.py carga las extensiones ANTES de bot.start(). Acceder a bot.loop en ese
+        punto lanza AttributeError y tumbaba la carga completa de este cog (silenciosamente,
+        atrapado por el try/except de main.py). asyncio.create_task() sí funciona porque
+        solo necesita un loop corriendo, no el atributo bot.loop.
+        """
+        self.killstream_task = asyncio.create_task(self.run_killstream())
 
     def cog_unload(self):
-        self.killstream_task.cancel()
+        if self.killstream_task is not None:
+            self.killstream_task.cancel()
 
     async def run_killstream(self):
         """
-        Bucle de conexión persistente al Websocket de zKillboard.
+        Bucle de iteración sobre R2Z2, el mecanismo ACTUAL de zKillboard (reemplaza
+        tanto al websocket como a RedisQ, ambos dados de baja). Ver:
+        https://github.com/zKillboard/zKillboard/wiki/API-(R2Z2)
+
+        Protocolo (documentado oficialmente):
+          1. GET .../sequence.json -> {"sequence": N}  (número de secuencia más reciente)
+          2. GET .../{N}.json -> datos del killmail con ese número de secuencia
+          3. Si 200: procesar, dormir 100ms (máx 10 req/s recomendado), N += 1
+          4. Si 404: no hay killmail nuevo todavía, dormir mínimo 6s, reintentar mismo N
+          5. Si 429: excedido el límite de 20 req/s por IP, esperar más
+          6. Si 403: revisar que el User-Agent no esté vacío (zKillboard lo exige)
+        No requiere queueID ni estado de sesión — es un contador global compartido.
         """
         await self.bot.wait_until_ready()
-        
-        while not self.bot.is_closed():
-            try:
-                import aiohttp
-                async with aiohttp.ClientSession() as session:
-                    async with session.ws_connect(ZKILL_WS_URL, timeout=30) as ws:
-                        logger.info("Conectado al Websocket de zKillboard.")
-                        # Suscribirse al canal global de killmails
-                        await ws.send_json({"action": "sub", "channel": "killstream"})
-                        
-                        async for msg in ws:
-                            if msg.type == aiohttp.WSMsgType.TEXT:
-                                data = msg.json()
-                                kill_id = data.get("killID")
-                                
-                                if not kill_id or kill_id in self.processed_kills:
-                                    continue
 
+        error_backoff = 5
+        MAX_ERROR_BACKOFF = 300
+
+        async with aiohttp.ClientSession() as session:
+            sequence = await self._get_starting_sequence(session)
+            if sequence is None:
+                logger.error("No se pudo obtener la secuencia inicial de R2Z2. Reintentando en 30s...")
+                await asyncio.sleep(30)
+                sequence = await self._get_starting_sequence(session)
+
+            while not self.bot.is_closed():
+                if sequence is None:
+                    # Seguimos sin poder arrancar; reintentar con backoff normal
+                    await asyncio.sleep(error_backoff)
+                    error_backoff = min(error_backoff * 2, MAX_ERROR_BACKOFF)
+                    sequence = await self._get_starting_sequence(session)
+                    continue
+
+                url = f"{ZKILL_R2Z2_BASE}/{sequence}.json"
+                try:
+                    async with session.get(url, headers=DEFAULT_HEADERS,
+                                           timeout=aiohttp.ClientTimeout(total=15)) as resp:
+                        if resp.status == 200:
+                            error_backoff = 5  # respuesta exitosa: resetear backoff de errores
+                            data = await resp.json()
+
+                            kill_id = data.get("killmail_id")
+                            zkb = data.get("zkb", {})
+                            # Los campos ESI (victim, attackers, solar_system_id, etc.) vienen
+                            # anidados bajo la clave "esi", NO en la raíz del objeto — confirmado
+                            # inspeccionando una respuesta real de R2Z2. Antes esto buscaba esos
+                            # campos directamente en `data`, así que nunca encontraba víctima ni
+                            # atacantes y por lo tanto nunca hacía match con ninguna watchlist.
+                            killmail = data.get("esi", {})
+
+                            if kill_id and kill_id not in self.processed_kills:
                                 self.processed_kills.add(kill_id)
                                 if len(self.processed_kills) > 1000:
-                                    # Mantener el set pequeño: rotar los más antiguos
-                                    # En un set no hay orden, pero esto evita crecimiento infinito
                                     self.processed_kills = set(list(self.processed_kills)[-500:])
+                                await self.process_killmail(kill_id, killmail, zkb)
 
-                                await self.process_killmail(kill_id, data.get("killmail", {}), data.get("zkb", {}))
-                            
-                            elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
-                                logger.warning("Websocket de zKillboard cerrado o con error. Reconectando...")
-                                break
-            except Exception as e:
-                logger.error(f"Error en run_killstream: {e}")
-            
-            # Esperar 10 segundos antes de intentar reconectar para no saturar
-            await asyncio.sleep(10)
+                            sequence += 1
+                            await asyncio.sleep(0.1)  # ritmo recomendado: máx ~10 req/s
+
+                        elif resp.status == 404:
+                            # Sin killmail nuevo todavía en este número de secuencia.
+                            # La doc oficial pide esperar MÍNIMO 6s antes de reintentar.
+                            await asyncio.sleep(6)
+
+                        elif resp.status == 429:
+                            logger.warning("R2Z2: límite de tasa alcanzado (20 req/s). Esperando 10s...")
+                            await asyncio.sleep(10)
+
+                        elif resp.status == 403:
+                            logger.error(
+                                "R2Z2 respondió 403. Revisa que BOT_USER_AGENT no esté vacío en el "
+                                ".env (zKillboard bloquea User-Agent en blanco). Si persiste, puede "
+                                "ser un baneo por exceder el rate limit — ver el canal #R2Z2 en el "
+                                "Discord de zKillboard (discord.gg/sV2kkwg8UD)."
+                            )
+                            await asyncio.sleep(error_backoff)
+                            error_backoff = min(error_backoff * 2, MAX_ERROR_BACKOFF)
+
+                        else:
+                            logger.error("R2Z2 respondió %s inesperado.", resp.status)
+                            await asyncio.sleep(error_backoff)
+                            error_backoff = min(error_backoff * 2, MAX_ERROR_BACKOFF)
+
+                except Exception as e:
+                    logger.error(f"Error en run_killstream (R2Z2): {e}")
+                    await asyncio.sleep(error_backoff)
+                    error_backoff = min(error_backoff * 2, MAX_ERROR_BACKOFF)
+
+    async def _get_starting_sequence(self, session: aiohttp.ClientSession) -> int | None:
+        """Obtiene el número de secuencia más reciente para empezar a iterar desde ahí."""
+        try:
+            url = f"{ZKILL_R2Z2_BASE}/sequence.json"
+            async with session.get(url, headers=DEFAULT_HEADERS, timeout=aiohttp.ClientTimeout(total=15)) as resp:
+                if resp.status == 200:
+                    data = await resp.json()
+                    logger.info("R2Z2: secuencia inicial obtenida = %s", data.get("sequence"))
+                    return data.get("sequence")
+                logger.error("No se pudo obtener sequence.json de R2Z2 (status %s).", resp.status)
+        except Exception as e:
+            logger.error(f"Error obteniendo secuencia inicial de R2Z2: {e}")
+        return None
 
     async def process_killmail(self, kill_id: int, killmail: dict, zkb: dict):
         """
@@ -77,7 +156,7 @@ class Zkill(commands.Cog):
         """
         victim = killmail.get("victim", {})
         attackers = killmail.get("attackers", [])
-        
+
         victim_char = victim.get("character_id")
         victim_corp = victim.get("corporation_id")
         victim_alliance = victim.get("alliance_id")
@@ -88,14 +167,14 @@ class Zkill(commands.Cog):
 
         # Obtener toda la watchlist global para cruzar datos de forma eficiente
         full_watchlist = get_watchlist()
-        
+
         # Mapa de guild_id -> lista de coincidencias (is_loss, entity_name)
         guilds_to_notify = {}
 
         for item in full_watchlist:
             matched = False
             is_loss = False
-            
+
             if item.entity_type == "character":
                 if item.entity_id == victim_char:
                     matched = True
@@ -149,17 +228,20 @@ class Zkill(commands.Cog):
     async def send_kill_embed(self, channel, kill_id, killmail, zkb, is_loss=False):
         """Construye y envía el embed enriquecido."""
         victim = killmail.get("victim", {})
-        
+
         # Enriquecimiento vía ESI (con caché interna en eve_api.py)
-        victim_name = await get_esi_name(victim.get("character_id"), "character") if victim.get("character_id") else "Estructura/NPC"
-        corp_name = await get_esi_name(victim.get("corporation_id"), "corporation") if victim.get("corporation_id") else "N/A"
-        alliance_name = await get_esi_name(victim.get("alliance_id"), "alliance") if victim.get("alliance_id") else "N/A"
+        victim_name = await get_esi_name(victim.get("character_id"), "character") if victim.get(
+            "character_id") else "Estructura/NPC"
+        corp_name = await get_esi_name(victim.get("corporation_id"), "corporation") if victim.get(
+            "corporation_id") else "N/A"
+        alliance_name = await get_esi_name(victim.get("alliance_id"), "alliance") if victim.get(
+            "alliance_id") else "N/A"
         ship_name = await get_esi_name(victim.get("ship_type_id"), "type")
         system_name = await get_esi_name(killmail.get("solar_system_id"), "system")
-        
+
         value = zkb.get("totalValue", 0.0)
         attackers_count = len(killmail.get("attackers", []))
-        
+
         color = discord.Color.red() if is_loss else discord.Color.green()
         title = "💀 Pérdida Detectada" if is_loss else "🚀 Nueva Kill"
 
@@ -169,21 +251,21 @@ class Zkill(commands.Cog):
             color=color,
             timestamp=datetime.utcnow()
         )
-        
+
         embed.set_thumbnail(url=f"https://images.evetech.net/types/{victim.get('ship_type_id')}/render?size=128")
-        
+
         embed.add_field(name="Piloto", value=victim_name, inline=True)
         embed.add_field(name="Nave", value=ship_name, inline=True)
         embed.add_field(name="Sistema", value=system_name, inline=True)
         embed.add_field(name="Corporación", value=corp_name, inline=False)
         if alliance_name != "N/A":
             embed.add_field(name="Alianza", value=alliance_name, inline=False)
-            
+
         embed.add_field(name="Valor", value=format_isk(value), inline=True)
         embed.add_field(name="Atacantes", value=str(attackers_count), inline=True)
-        
+
         embed.set_footer(text=f"ID: {kill_id} | zKillboard Websocket")
-        
+
         await channel.send(embed=embed)
 
     # ----------------------------------------------------------------
@@ -194,16 +276,17 @@ class Zkill(commands.Cog):
 
     @zkill_group.command(name="config", description="Configura los filtros de zKillboard")
     @app_commands.default_permissions(administrator=True)
-    async def zkill_config(self, interaction: discord.Interaction, 
-                           min_isk: float = None, 
-                           show_kills: bool = None, 
+    @app_commands.checks.has_permissions(administrator=True)
+    async def zkill_config(self, interaction: discord.Interaction,
+                           min_isk: float = None,
+                           show_kills: bool = None,
                            show_losses: bool = None):
         """Configura el valor mínimo y qué tipo de eventos mostrar."""
         updates = {}
         if min_isk is not None: updates["zkill_min_value"] = min_isk
         if show_kills is not None: updates["zkill_show_kills"] = 1 if show_kills else 0
         if show_losses is not None: updates["zkill_show_losses"] = 1 if show_losses else 0
-        
+
         if updates:
             update_guild_config(interaction.guild.id, **updates)
             await LoggingService.log_action(
@@ -223,16 +306,17 @@ class Zkill(commands.Cog):
                    f"Mostrar pérdidas: {'Sí' if config.zkill_show_losses else 'No'}")
             await interaction.response.send_message(msg, ephemeral=True)
 
-    @app_commands.command(name="corporacion", description="Añade una corporación a la lista de seguimiento de zKill")
+    @zkill_group.command(name="corporacion", description="Añade una corporación a la lista de seguimiento de zKill")
     @app_commands.describe(corp_id="ID numérico de la corporación")
     @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def add_corp(self, interaction: discord.Interaction, corp_id: int):
         config = get_or_create_guild_config(interaction.guild.id)
         if not config.killmails_channel:
             return await interaction.response.send_message(
                 "Primero debes configurar el canal de killmails con `/config channel`.", ephemeral=True
             )
-        
+
         await interaction.response.defer()
         name = await get_esi_name(corp_id, "corporation")
         add_to_watchlist(interaction.guild.id, corp_id, "corporation", name)
@@ -245,9 +329,10 @@ class Zkill(commands.Cog):
         )
         await interaction.followup.send(f"Corporación **{name}** ({corp_id}) añadida a la lista de seguimiento.")
 
-    @app_commands.command(name="alianza", description="Añade una alianza a la lista de seguimiento de zKill")
+    @zkill_group.command(name="alianza", description="Añade una alianza a la lista de seguimiento de zKill")
     @app_commands.describe(alliance_id="ID numérico de la alianza")
     @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def add_alliance(self, interaction: discord.Interaction, alliance_id: int):
         config = get_or_create_guild_config(interaction.guild.id)
         if not config.killmails_channel:
@@ -270,6 +355,7 @@ class Zkill(commands.Cog):
     @zkill_group.command(name="add_char", description="Añade un personaje a la lista de seguimiento")
     @app_commands.describe(char_id="ID numérico del personaje")
     @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def add_char(self, interaction: discord.Interaction, char_id: int):
         config = get_or_create_guild_config(interaction.guild.id)
         if not config.killmails_channel:
@@ -291,25 +377,27 @@ class Zkill(commands.Cog):
 
     @zkill_group.command(name="list", description="Muestra la lista de seguimiento de este servidor")
     @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def list_watchlist(self, interaction: discord.Interaction):
         watchlist = get_watchlist(interaction.guild.id)
         if not watchlist:
             return await interaction.response.send_message("La lista de seguimiento está vacía.", ephemeral=True)
-        
+
         embed = discord.Embed(title="Lista de Seguimiento zKillboard", color=discord.Color.blue())
         corps = [f"{i.entity_name} ({i.entity_id})" for i in watchlist if i.entity_type == "corporation"]
         alliances = [f"{i.entity_name} ({i.entity_id})" for i in watchlist if i.entity_type == "alliance"]
         chars = [f"{i.entity_name} ({i.entity_id})" for i in watchlist if i.entity_type == "character"]
-        
+
         if corps: embed.add_field(name="Corporaciones", value="\n".join(corps), inline=False)
         if alliances: embed.add_field(name="Alianzas", value="\n".join(alliances), inline=False)
         if chars: embed.add_field(name="Personajes", value="\n".join(chars), inline=False)
-        
+
         await interaction.response.send_message(embed=embed)
 
     @zkill_group.command(name="remove", description="Elimina una entidad de la lista de seguimiento")
     @app_commands.describe(entity_id="ID numérico a eliminar")
     @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def remove_watchlist(self, interaction: discord.Interaction, entity_id: int):
         if remove_from_watchlist(interaction.guild.id, entity_id):
             await LoggingService.log_action(
@@ -322,6 +410,7 @@ class Zkill(commands.Cog):
             await interaction.response.send_message(f"ID {entity_id} eliminado de la lista.", ephemeral=True)
         else:
             await interaction.response.send_message(f"No se encontró el ID {entity_id} en la lista.", ephemeral=True)
+
 
 async def setup(bot):
     await bot.add_cog(Zkill(bot))
