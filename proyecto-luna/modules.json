@@ -47,6 +47,10 @@
     "autorole": {
       "enabled": true,
       "category": "comunidad"
+    },
+    "lunagg": {
+      "enabled": true,
+      "category": "entretenimiento"
     }
   }
 }

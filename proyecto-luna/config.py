@@ -58,6 +58,15 @@ EVE_REGION_JITA = int(os.getenv("EVE_REGION_JITA", "10000002"))
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 
 # ----------------------------------------------------------------
+#  LUNA GG (Riot y PUBG)
+# ----------------------------------------------------------------
+
+# API Keys para League of Legends, TFT y PUBG.
+# Se obtienen en los portales de desarrolladores de Riot y PUBG.
+RIOT_API_KEY = os.getenv("RIOT_API_KEY")
+PUBG_API_KEY = os.getenv("PUBG_API_KEY")
+
+# ----------------------------------------------------------------
 #  MÓDULOS (mapeo nombre → ruta del cog)
 # ----------------------------------------------------------------
 
@@ -77,4 +86,5 @@ MODULE_EXTENSIONS = {
     "events_eve": "cogs.events_eve",  # Noticias y eventos oficiales de EVE Online
     "fit_advisor":"cogs.fit_advisor", # Consejos de fit con Claude AI (Anthropic)
     "autorole":   "cogs.autorole",    # Asignación automática de roles a nuevos miembros
+    "lunagg":     "cogs.lunaGG",      # Estadísticas de LoL, TFT y PUBG
 }
