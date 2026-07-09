@@ -10,14 +10,12 @@ def format_isk(value: float) -> str:
     """
     Convierte un número a formato ISK legible para mostrar en Discord.
     Ejemplo: 1500000.5 → "1,500,000.50 ISK"
-    El reemplazo de comas por _ y de punto evita conflictos con el separador decimal.
     Lo usan cogs/prices.py y cogs/prestige.py para mostrar valores de mercado y multas.
     """
     if value is None:
         return "0 ISK"
-    # f"{value:,.2f}" usa coma como separador de miles y dos decimales
-    # Luego intercambiamos: _ para miles, punto para decimales, y borramos el _
-    formatted = f"{value:,.2f}".replace(",", "_").replace("._", ".")
+    # f"{value:,.2f}" ya da directamente coma como separador de miles y punto decimal
+    formatted = f"{value:,.2f}"
     return f"{formatted} ISK"
 
 
