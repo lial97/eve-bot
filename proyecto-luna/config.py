@@ -19,9 +19,10 @@ DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
 #  BASE DE DATOS
 # ----------------------------------------------------------------
 
-# Ruta del archivo SQLite en disco. Por defecto se crea en la raíz del proyecto.
-# Para mover la DB a otra ruta, cambia DATABASE_PATH en el .env.
-DATABASE_PATH = os.getenv("DATABASE_PATH", "bot.db")
+# Ruta del archivo SQLite en disco. Se asegura que sea relativa a la carpeta del proyecto
+# para evitar que se creen múltiples archivos .db si el bot se lanza desde carpetas distintas.
+DEFAULT_DB_PATH = str(Path(__file__).parent / "bot.db")
+DATABASE_PATH = os.getenv("DATABASE_PATH", DEFAULT_DB_PATH)
 
 # URL que SQLAlchemy usa para conectarse. Path.resolve() convierte la ruta a absoluta,
 # lo que evita problemas si el bot se ejecuta desde un directorio diferente.

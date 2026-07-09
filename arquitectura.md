@@ -1,4 +1,4 @@
-c# Arquitectura del Proyecto
+# Arquitectura del Proyecto
 
 ## 1. Visión general
 
@@ -80,15 +80,16 @@ Cada archivo en `cogs/` sigue el patrón:
 
 - `admin.py`: administración, configuración y slash commands.
 - `welcome.py`: mensajes de bienvenida automáticos.
-- `moderation.py`: anti-spam, verificación y avisos.
-- `roles.py`: seguimiento de actividad e inactividad.
+- `moderation.py`: sistema completo de moderación (kick/ban/softban/unban/timeout/purge/slowmode/warn) + AutoMod por puntaje de riesgo.
+- `roles.py`: seguimiento de actividad e inactividad (rol automático + comando manual `/inactividad`).
 - `prestige.py`: sistema de prestigio con puntos y ranking.
 - `timestamps.py`: conversión de fechas a formato Discord.
 - `music.py`: reproducción de audio en voz.
-- `zkill.py`: notificaciones de killmails.
-- `prices.py`: consultas de precios de mercado EVE.
-- `events_eve.py`: noticias oficiales de EVE.
-- `fit_advisor.py`: sugerencias de fit mediante IA.
+- `zkill.py`: notificaciones de killmails vía **Websocket** de zKillboard (`wss://zkillboard.com/websocket/`, canal `killstream`), no vía RedisQ. **Deshabilitado actualmente en `modules.json`.**
+- `prices.py`: consultas de precios de mercado EVE. **Deshabilitado actualmente en `modules.json`.**
+- `events_eve.py`: noticias oficiales de EVE. **Deshabilitado actualmente en `modules.json`.**
+- `fit_advisor.py`: sugerencias de fit mediante IA (Anthropic). **Deshabilitado actualmente en `modules.json`.**
+- `autorole.py`: asignación automática de roles a nuevos miembros.
 
 ## 8. Arquitectura de `admin.py`
 
@@ -103,9 +104,10 @@ También implementa vistas interactivas de Discord UI para seleccionar canales s
 
 ### EVE Online
 
-- `utils/eve_api.py` ofrece acceso a la API ESI y zKillboard.
+- `utils/eve_api.py` ofrece acceso a la API ESI y a zKillboard, incluyendo `ZKILL_WS_URL = "wss://zkillboard.com/websocket/"`.
 - `prices.py` y `zkill.py` consumen estos helpers.
 - `events_eve.py` consume feeds RSS oficiales de EVE.
+- **Nota:** `zkill.py` se suscribe al canal global `killstream`, que recibe **todos** los killmails del juego (~10/seg en horas pico) y filtra en el propio bot contra la watchlist de cada servidor. Es funcional, pero más pesado que filtrar del lado del servidor. Si el volumen de servidores/entidades vigiladas crece mucho, vale la pena revisar canales de suscripción más específicos (por corporación/alianza) que ofrece el mismo websocket.
 
 ### Anthropic
 
@@ -140,7 +142,28 @@ Ejemplos:
 3. Si necesita datos, consulta `database.py` o `utils`.
 4. Envía mensajes de Discord o actualiza la base de datos.
 
-## 13. Mejora incremental
+## 13. Sincronización de slash commands — cuidado con `/sync <guild_id>`
+
+`main.py` sincroniza los comandos **globalmente** en cada arranque (`bot.tree.sync()`). Además, `admin.py` expone `/sync`, que acepta un `guild_id` opcional:
+
+```python
+if guild_id:
+    self.bot.tree.copy_global_to(guild=guild)
+    synced = await self.bot.tree.sync(guild=guild)
+```
+
+Esto crea una **copia local de los comandos específica para ese servidor**, independiente de la copia global. Si se usa `/sync current` (o con un ID) y luego se sigue sincronizando solo de forma global, ese servidor queda con dos registros de cada comando (uno global, uno local congelado), y Discord los muestra como entradas duplicadas en el buscador de `/` aunque tengan el mismo nombre.
+
+**Regla práctica:** usa `/sync <guild_id>` solo en un servidor de pruebas, y limpia la copia local antes de dejarlo en paz. Para esto existe el comando `/limpiarsync [guild_id]` (`cogs/admin.py`), que ejecuta exactamente:
+
+```python
+bot.tree.clear_commands(guild=guild)
+await bot.tree.sync(guild=guild)
+```
+
+Solo administradores pueden usarlo. Si ves comandos duplicados en algún servidor, ejecuta `/limpiarsync` ahí una vez y listo.
+
+## 14. Mejora incremental
 
 Este diseño facilita:
 

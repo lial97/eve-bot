@@ -6,7 +6,14 @@ from discord import app_commands
 from discord.ext import commands
 
 from config import MODULE_EXTENSIONS
-from database import get_or_create_guild_config, update_guild_config
+from database import (
+    add_to_automod_list,
+    get_automod_list,
+    get_or_create_guild_config,
+    remove_from_automod_list,
+    update_guild_config,
+)
+from services.logging_service import LoggingService
 from utils.helpers import format_isk
 
 
@@ -94,6 +101,13 @@ class ChannelSelect(discord.ui.Select):
             return
 
         update_guild_config(interaction.guild.id, **{key_name: channel_id})
+        await LoggingService.log_action(
+            self.admin_cog.bot, interaction.guild,
+            "Configuración de Canal Actualizada",
+            f"El canal para **{self.channel_type}** ha sido cambiado a <#{channel_id}>.",
+            discord.Color.blue(),
+            interaction.user
+        )
         await interaction.response.send_message(
             f"Configuración actualizada: **{self.channel_type}** = <#{channel_id}>",
             ephemeral=True,
@@ -121,7 +135,7 @@ class Admin(commands.Cog):
       !modulos, !recargar, !togglemodulo, !config
 
     Slash commands:
-      /help, /ayuda, /status, /estado, /modulos, /recargar, /togglemodulo
+      /ayuda, /estado, /modulos, /recargar, /togglemodulo
       /config show | channel | role | module
     """
 
@@ -179,17 +193,26 @@ class Admin(commands.Cog):
 
     async def _send_help_embed(self, interaction: discord.Interaction, command_name: str | None = None):
         """
-        Lógica compartida entre /help y /ayuda.
+        Muestra un embed de ayuda completo.
         Sin argumento: embed general con todos los comandos agrupados por categoría.
         Con argumento: busca un comando slash por nombre y muestra su descripción.
         """
         if command_name is None:
-            embed = discord.Embed(title="Ayuda del bot", color=discord.Color.green())
-            embed.description = "Usa `/help command_name` o `/ayuda command_name` para ver detalles de un comando específico."
-            embed.add_field(name="Configuración", value="/config show\n/config channel\n/config role\n/config module", inline=False)
-            embed.add_field(name="Moderación", value="/verify <usuario>\n/unverify <usuario>\n/warn <usuario> <razón>", inline=False)
-            embed.add_field(name="Música", value="/join\n/leave\n/play <texto>\n/skip\n/stop\n/queue", inline=False)
-            embed.add_field(name="Utilidades", value="/timestamp <fecha>\n/precio <item>", inline=False)
+            embed = discord.Embed(
+                title="📖 Guía de Comandos - Proyecto Luna", 
+                description="Usa `/ayuda <comando>` para ver detalles y parámetros de un comando específico.",
+                color=discord.Color.green()
+            )
+            
+            embed.add_field(name="⚙️ Configuración", value="`/config show`, `/config channel`, `/config role`, `/config module`, `/autorole set/view/disable`.", inline=False)
+            embed.add_field(name="🛡️ AutoMod & Filtros", value="`/config automod_setup`, `/config automod_list`, `/config automod_scores`, `/addscam`, `/addpermitido`, `/verificarmensaje`.", inline=False)
+            embed.add_field(name="⚖️ Moderación", value="`/verify`, `/unverify`, `/warn`, `/warns`, `/kick`, `/ban`, `/softban`, `/unban`, `/timeout`, `/purge`, `/slowmode`.", inline=False)
+            embed.add_field(name="🎵 Música", value="`/join`, `/leave`, `/play`, `/skip`, `/stop`, `/queue`.", inline=False)
+            embed.add_field(name="💎 Prestigio", value="`/prestigio`, `/rankprestigio`, `/prestigioup`, `/prestigiodown`, `/prestigioreset`.", inline=False)
+            embed.add_field(name="🛸 EVE Online", value="`/precio`, `/fit`, `/corporacion`, `/alianza`.", inline=False)
+            embed.add_field(name="🛠️ Utilidades", value="`/timestamp`, `/inactividad`, `/estado`, `/modulos`, `/recargar`, `/sync`, `/togglemodulo`.", inline=False)
+            
+            embed.set_footer(text="Nota: Algunos comandos requieren permisos de administrador o moderador.")
             await interaction.response.send_message(embed=embed)
             return
 
@@ -205,17 +228,10 @@ class Admin(commands.Cog):
 
         await interaction.response.send_message(f"No encontré un comando llamado `{command_name}`.")
 
-    @app_commands.command(name="help")
-    @app_commands.default_permissions(administrator=True)
-    async def help_slash(self, interaction: discord.Interaction, command_name: str | None = None):
-        """/help [comando] — muestra ayuda general o detalles de un comando específico."""
-        await self._send_help_embed(interaction, command_name)
-
     @app_commands.command(name="ayuda")
-    @app_commands.default_permissions(administrator=True)
-    async def ayuda_slash(self, interaction: discord.Interaction, command_name: str | None = None):
-        """Alias en español de /help."""
-        await self._send_help_embed(interaction, command_name)
+    async def ayuda_slash(self, interaction: discord.Interaction, comando: str | None = None):
+        """/ayuda [comando] — muestra ayuda general o detalles de un comando específico."""
+        await self._send_help_embed(interaction, comando)
 
     async def _send_status_embed(self, interaction: discord.Interaction):
         """Lógica compartida entre /status y /estado."""
@@ -226,16 +242,9 @@ class Admin(commands.Cog):
         embed.add_field(name="Módulos activos", value=", ".join(active_modules) or "Ninguno", inline=False)
         await interaction.response.send_message(embed=embed)
 
-    @app_commands.command(name="status")
-    @app_commands.default_permissions(administrator=True)
-    async def status_slash(self, interaction: discord.Interaction):
-        """/status — muestra servidor y módulos activos."""
-        await self._send_status_embed(interaction)
-
     @app_commands.command(name="estado")
-    @app_commands.default_permissions(administrator=True)
     async def estado_slash(self, interaction: discord.Interaction):
-        """Alias en español de /status."""
+        """/estado — muestra servidor y módulos activos."""
         await self._send_status_embed(interaction)
 
     # -------------------------------------------------------------------------
@@ -283,14 +292,69 @@ class Admin(commands.Cog):
 
     @app_commands.command(name="sync")
     @app_commands.default_permissions(administrator=True)
-    async def sync_slash(self, interaction: discord.Interaction):
-        """/sync — sincroniza manualmente los comandos de barra con Discord."""
+    @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.describe(guild_id="ID del servidor para sincronización local (vacío para global)")
+    async def sync_slash(self, interaction: discord.Interaction, guild_id: str | None = None):
+        """/sync — sincroniza los comandos. Usa guild_id para que sea instantáneo en este servidor.
+
+        ADVERTENCIA: usar guild_id crea una copia LOCAL de los comandos en ese servidor,
+        separada de la copia global. Si luego solo sincronizas globalmente, ese servidor
+        queda con comandos duplicados (uno global + uno local congelado). Usa guild_id
+        solo en tu servidor de pruebas y limpia con /limpiarsync antes de dejarlo en paz.
+        """
         await interaction.response.defer(ephemeral=True)
         try:
-            synced = await self.bot.tree.sync()
-            await interaction.followup.send(f"✅ Se han sincronizado {len(synced)} comandos globalmente. Recuerda que la propagación de Discord puede tardar un poco.", ephemeral=True)
+            if guild_id:
+                if guild_id == "current":
+                    guild = interaction.guild
+                else:
+                    guild = self.bot.get_guild(int(guild_id))
+                
+                if not guild:
+                    await interaction.followup.send("❌ Servidor no encontrado.", ephemeral=True)
+                    return
+                
+                self.bot.tree.copy_global_to(guild=guild)
+                synced = await self.bot.tree.sync(guild=guild)
+                await interaction.followup.send(f"✅ Sincronizados {len(synced)} comandos localmente en **{guild.name}**. Son instantáneos.", ephemeral=True)
+            else:
+                synced = await self.bot.tree.sync()
+                await interaction.followup.send(f"✅ Se han sincronizado {len(synced)} comandos globalmente. La propagación puede tardar hasta 1 hora.", ephemeral=True)
         except Exception as e:
             await interaction.followup.send(f"❌ Error al sincronizar: {e}", ephemeral=True)
+
+    @app_commands.command(name="limpiarsync")
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.describe(guild_id="ID del servidor a limpiar (vacío para el servidor actual)")
+    async def limpiarsync_slash(self, interaction: discord.Interaction, guild_id: str | None = None):
+        """/limpiarsync — borra la copia LOCAL de comandos de un servidor (fix para comandos duplicados).
+
+        Corrige el bug de comandos duplicados en el selector "/" causado por haber usado
+        /sync con un guild_id anteriormente. Borra la copia local congelada de ese
+        servidor y vuelve a sincronizar, dejando solo los comandos globales vigentes.
+        """
+        await interaction.response.defer(ephemeral=True)
+        try:
+            if guild_id:
+                guild = self.bot.get_guild(int(guild_id))
+            else:
+                guild = interaction.guild
+
+            if not guild:
+                await interaction.followup.send("❌ Servidor no encontrado.", ephemeral=True)
+                return
+
+            self.bot.tree.clear_commands(guild=guild)
+            synced = await self.bot.tree.sync(guild=guild)
+            await interaction.followup.send(
+                f"✅ Copia local de comandos eliminada en **{guild.name}**. "
+                f"Ahora solo quedan los {len(synced)} comandos globales. "
+                f"Si siguen apareciendo duplicados en el cliente, cierra y vuelve a abrir Discord.",
+                ephemeral=True,
+            )
+        except Exception as e:
+            await interaction.followup.send(f"❌ Error al limpiar: {e}", ephemeral=True)
 
     @app_commands.command(name="togglemodulo")
     @app_commands.default_permissions(administrator=True)
@@ -349,6 +413,11 @@ class Admin(commands.Cog):
         embed.add_field(name="zKill Kills/Losses", value=f"{fmt_bool(config.zkill_show_kills)} / {fmt_bool(config.zkill_show_losses)}", inline=True)
         embed.add_field(name="Bienvenida Activa", value=fmt_bool(config.welcome_enabled), inline=True)
 
+        # AutoModeración
+        embed.add_field(name="AutoMod Activo", value=fmt_bool(config.automod_enabled), inline=True)
+        embed.add_field(name="Umbrales (W/D/T)", value=f"{config.automod_threshold_warn}/{config.automod_threshold_delete}/{config.automod_threshold_timeout}", inline=True)
+        embed.add_field(name="Timeout AutoMod", value=f"{config.automod_timeout_duration} min", inline=True)
+
         # Módulos (modules.json)
         modules = self._load_modules()
         module_list = []
@@ -358,7 +427,7 @@ class Admin(commands.Cog):
         
         embed.add_field(name="Módulos del Bot", value="\n".join(module_list) or "Ninguno", inline=False)
         
-        await interaction.response.send_message(embed=embed)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @config.command(name="channel")
     @app_commands.default_permissions(administrator=True)
@@ -390,6 +459,13 @@ class Admin(commands.Cog):
         }
         key_name = key_map.get(channel_type.value)
         update_guild_config(interaction.guild.id, **{key_name: destination.id})
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Configuración de Canal Actualizada",
+            f"El canal para **{channel_type.name}** ha sido cambiado a {destination.mention}.",
+            discord.Color.blue(),
+            interaction.user
+        )
         await interaction.response.send_message(f"Canal de configuración actualizado: **{channel_type.name}** → {destination.mention}", ephemeral=True)
 
     @config.command(name="role")
@@ -417,6 +493,13 @@ class Admin(commands.Cog):
         }
         key_name = role_map.get(role_type.value)
         update_guild_config(interaction.guild.id, **{key_name: target_role.id})
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Configuración de Rol Actualizada",
+            f"El rol para **{role_type.name}** ha sido cambiado a {target_role.mention}.",
+            discord.Color.blue(),
+            interaction.user
+        )
         await interaction.response.send_message(f"Rol actualizado: **{role_type.name}** → {target_role.mention}", ephemeral=True)
 
     @config.command(name="module")
@@ -439,6 +522,152 @@ class Admin(commands.Cog):
         modules[normalized]["enabled"] = desired_state
         self._write_modules(modules)
         await interaction.response.send_message(f"Módulo **{normalized}** {'activado' if desired_state else 'desactivado'}. Reinicia el bot para aplicar el cambio.", ephemeral=True)
+
+    @config.command(name="automod_setup")
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.describe(
+        enabled="Activar o desactivar AutoMod",
+        warn_threshold="Puntaje para advertir (ej: 21)",
+        delete_threshold="Puntaje para borrar mensaje (ej: 41)",
+        timeout_threshold="Puntaje para aplicar timeout (ej: 61)",
+        timeout_duration="Duración del timeout en minutos"
+    )
+    async def config_automod_setup(
+        self, 
+        interaction: discord.Interaction, 
+        enabled: bool = None,
+        warn_threshold: int = None,
+        delete_threshold: int = None,
+        timeout_threshold: int = None,
+        timeout_duration: int = None
+    ):
+        """Configura los umbrales y estado del AutoMod."""
+        updates = {}
+        if enabled is not None: updates["automod_enabled"] = 1 if enabled else 0
+        if warn_threshold is not None: updates["automod_threshold_warn"] = warn_threshold
+        if delete_threshold is not None: updates["automod_threshold_delete"] = delete_threshold
+        if timeout_threshold is not None: updates["automod_threshold_timeout"] = timeout_threshold
+        if timeout_duration is not None: updates["automod_timeout_duration"] = timeout_duration
+        
+        if not updates:
+            await interaction.response.send_message("No has especificado ningún cambio.", ephemeral=True)
+            return
+            
+        update_guild_config(interaction.guild.id, **updates)
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Configuración de AutoMod Actualizada",
+            "Se han modificado los umbrales o el estado del AutoMod.",
+            discord.Color.blue(),
+            interaction.user,
+            fields={k: str(v) for k, v in updates.items()}
+        )
+        await interaction.response.send_message(f"Configuración de AutoMod actualizada correctamente.", ephemeral=True)
+
+    @config.command(name="automod_list")
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.describe(action="Acción a realizar", list_type="Tipo de lista", item="Dominio o palabra clave")
+    @app_commands.choices(action=[
+        app_commands.Choice(name="Añadir", value="add"),
+        app_commands.Choice(name="Quitar", value="remove"),
+        app_commands.Choice(name="Mostrar", value="show"),
+    ], list_type=[
+        app_commands.Choice(name="Lista Blanca (Dominios seguros)", value="whitelist"),
+        app_commands.Choice(name="Lista Negra (Dominios bloqueados)", value="blacklist"),
+        app_commands.Choice(name="Palabras de Scam (Fraude)", value="scam_word"),
+    ])
+    async def config_automod_list(
+        self, 
+        interaction: discord.Interaction, 
+        action: app_commands.Choice[str], 
+        list_type: app_commands.Choice[str],
+        item: str = None
+    ):
+        """Gestiona las listas de dominios y palabras prohibidas."""
+        guild_id = interaction.guild.id
+        
+        if action.value == "show":
+            items = get_automod_list(guild_id, list_type.value)
+            if not items:
+                # Mostrar los defaults como referencia si la DB está vacía
+                from services.automod_service import DEFAULT_WHITELIST, DEFAULT_BLACKLIST, DEFAULT_SCAM_WORDS
+                if list_type.value == "whitelist": items = DEFAULT_WHITELIST
+                elif list_type.value == "blacklist": items = DEFAULT_BLACKLIST
+                else: items = DEFAULT_SCAM_WORDS
+                msg = f"Lista **{list_type.name}** (Valores por defecto):\n"
+            else:
+                msg = f"Lista **{list_type.name}** personalizada:\n"
+            
+            items_str = ", ".join([f"`{i}`" for i in items])
+            await interaction.response.send_message(f"{msg}{items_str}", ephemeral=True)
+            return
+
+        if not item:
+            await interaction.response.send_message("Debes especificar un `item` (dominio o palabra) para añadir o quitar.", ephemeral=True)
+            return
+
+        if action.value == "add":
+            add_to_automod_list(guild_id, list_type.value, item)
+            await interaction.response.send_message(f"✅ Añadido `{item}` a la {list_type.name}.", ephemeral=True)
+        else:
+            success = remove_from_automod_list(guild_id, list_type.value, item)
+            if success:
+                await interaction.response.send_message(f"✅ Eliminado `{item}` de la {list_type.name}.", ephemeral=True)
+            else:
+                await interaction.response.send_message(f"❌ No se encontró `{item}` en la {list_type.name}.", ephemeral=True)
+
+    @config.command(name="automod_scores")
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.describe(
+        new_account="Puntos por cuenta < 7 días",
+        shortener="Puntos por uso de acortadores",
+        unknown_domain="Puntos por dominio desconocido",
+        blacklist_domain="Puntos por dominio en lista negra",
+        scam_words="Puntos por palabras de scam",
+        mass_ping="Puntos por más de 4 menciones",
+        multiple_urls="Puntos por múltiples URLs",
+        spam_pattern="Puntos por patrón de spam (puntuación excesiva)"
+    )
+    async def config_automod_scores(
+        self, 
+        interaction: discord.Interaction,
+        new_account: int = None,
+        shortener: int = None,
+        unknown_domain: int = None,
+        blacklist_domain: int = None,
+        scam_words: int = None,
+        mass_ping: int = None,
+        multiple_urls: int = None,
+        spam_pattern: int = None
+    ):
+        """Configura los puntos que suma cada regla del AutoMod."""
+        updates = {}
+        if new_account is not None: updates["automod_score_new_account"] = new_account
+        if shortener is not None: updates["automod_score_shortener"] = shortener
+        if unknown_domain is not None: updates["automod_score_unknown_domain"] = unknown_domain
+        if blacklist_domain is not None: updates["automod_score_blacklist_domain"] = blacklist_domain
+        if scam_words is not None: updates["automod_score_scam_words"] = scam_words
+        if mass_ping is not None: updates["automod_score_mass_ping"] = mass_ping
+        if multiple_urls is not None: updates["automod_score_multiple_urls"] = multiple_urls
+        if spam_pattern is not None: updates["automod_score_spam_pattern"] = spam_pattern
+        
+        if not updates:
+            await interaction.response.send_message("No has especificado ningún cambio.", ephemeral=True)
+            return
+            
+        update_guild_config(interaction.guild.id, **updates)
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Puntuaciones de AutoMod Actualizadas",
+            "Se han modificado los valores de puntuación para las reglas de AutoMod.",
+            discord.Color.blue(),
+            interaction.user,
+            fields={k: str(v) for k, v in updates.items()}
+        )
+        await interaction.response.send_message(f"Puntuaciones de AutoMod actualizadas correctamente.", ephemeral=True)
 
     # -------------------------------------------------------------------------
     # Helpers internos para comandos de prefijo
@@ -506,6 +735,13 @@ class Admin(commands.Cog):
             return
 
         update_guild_config(ctx.guild.id, **{key_name: int(value)})
+        await LoggingService.log_action(
+            self.bot, ctx.guild,
+            "Configuración Manual Actualizada (Legacy)",
+            f"Se actualizó la columna `{key_name}` a `{value}`.",
+            discord.Color.blue(),
+            ctx.author
+        )
         await ctx.send(f"Configuración actualizada: `{key_name}` = `{value}`.")
 
         # Auditoría: registra quién cambió qué y cuándo en el canal de logs

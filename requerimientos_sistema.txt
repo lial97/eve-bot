@@ -1,0 +1,54 @@
+REQUERIMIENTOS DEL SISTEMA - PROYECTO LUNA
+==========================================
+
+Este archivo detalla todas las dependencias necesarias para que el bot funcione correctamente, tanto a nivel de librerías de Python como de software del sistema (máquina).
+
+1. REQUISITOS DE LA MÁQUINA (SISTEMA OPERATIVO)
+-----------------------------------------------
+Para que todas las funciones (Música, OCR, Base de Datos) operen, la máquina debe tener instalado:
+
+- Python: Versión 3.10 o superior (Recomendado 3.12+).
+- FFmpeg: Necesario para el módulo de música (procesamiento de audio).
+- Tesseract OCR: Motor de reconocimiento de texto para el AutoMod de imágenes.
+- SQLite3: Motor de base de datos (generalmente incluido con Python).
+- Conectividad: Acceso estable a internet para comunicación con Discord API y servicios de EVE Online.
+
+Comandos de instalación (Arch Linux):
+$ sudo pacman -S ffmpeg tesseract tesseract-data-eng tesseract-data-spa sqlite
+
+2. LIBRERÍAS DE LA APLICACIÓN (PYTHON)
+--------------------------------------
+Estas librerías deben estar instaladas en el entorno virtual (venv) del bot.
+
+Librerías principales:
+- discord.py[voice] (>=2.3.0): Framework principal del bot con soporte de audio.
+- sqlalchemy (>=2.0.0): Gestión de la base de datos.
+- python-dotenv (>=1.0.0): Carga de variables de entorno (.env).
+- aiohttp (>=3.9.0): Peticiones asíncronas para zKillboard y APIs externas.
+- yt-dlp (>=2024.1.0): Descarga y streaming de música desde YouTube.
+- ffmpeg-python (>=0.2.0): Interfaz para usar FFmpeg desde Python.
+- apscheduler (>=3.10.0): Programación de tareas (como revisión de inactividad).
+- anthropic (>=0.25.0): Integración con Claude para el asesor de ajustes (fit_advisor).
+- better-profanity (>=0.7.0): Filtro de palabras prohibidas.
+
+Librerías de AutoMod y Utilidades:
+- httpx (>=0.27.0): Cliente HTTP avanzado para seguir redirecciones.
+- tldextract (>=5.1.0): Extracción precisa de dominios de URLs.
+- pytesseract (>=0.3.10): Interfaz para el motor Tesseract OCR.
+- Pillow (>=10.0.0): Procesamiento de imágenes antes del escaneo.
+
+3. CONFIGURACIÓN Y EXTENSIONES
+------------------------------
+- Archivo .env: Debe contener el DISCORD_TOKEN y las rutas de base de datos.
+- modules.json: Controla qué extensiones (cogs) se cargan al iniciar.
+- Permisos de Discord: El bot requiere permisos de "Message Content Intent", "Server Members Intent" y permisos de administración de roles/mensajes.
+
+4. RESUMEN DE INSTALACIÓN RÁPIDA
+--------------------------------
+Si usas el gestor 'uv':
+$ uv sync
+
+Si usas pip tradicional:
+$ python -m venv .venv
+$ source .venv/bin/activate
+$ pip install -r proyecto-luna/requerimientos.txt

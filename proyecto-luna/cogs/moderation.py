@@ -1,3 +1,5 @@
+# Importaciones necesarias
+import logging
 import re
 from datetime import datetime, timedelta
 
@@ -6,11 +8,10 @@ from discord import app_commands
 from discord.ext import commands
 
 from config import NEW_ACCOUNT_DAYS
-from database import get_or_create_guild_config, add_warning, get_user_warnings
-
-# Detecta links de invitación y URLs genéricas en mensajes.
-# Se compila una sola vez al importar el módulo (más eficiente que compilar en cada mensaje).
-INVITE_PATTERN = re.compile(r"(discord(?:\.gg|app\.com/invite)|https?://\S+)", re.IGNORECASE)
+from database import get_or_create_guild_config, add_warning, get_user_warnings, add_to_automod_list
+from services.automod_service import AutoModService
+from services.logging_service import LoggingService
+from services.prestige_service import PrestigeService
 
 
 class Moderation(commands.Cog):
@@ -40,96 +41,25 @@ class Moderation(commands.Cog):
             return False
         return any(role.id == config.role_not_verified for role in member.roles)
 
-    def _is_suspicious_message(self, message: discord.Message) -> bool:
-        """
-        Heurísticas para detectar spam o contenido malicioso.
-        Las condiciones se pueden ajustar sin tocar la lógica de on_message:
-          1. Link de Discord o URL (posible publicidad o phishing)
-          2. Más de 4 menciones (mass-ping)
-          3. Mensaje largo con muchos puntos (texto de spam típico)
-          4. Dos o más URLs en el mismo mensaje
-        """
-        if message.author.bot:
-            return False
-
-        content = message.clean_content.strip()
-        if not content:
-            return False
-
-        if INVITE_PATTERN.search(content):
-            return True
-
-        if len(message.mentions) > 4:
-            return True
-
-        # Heurística para texto con muchos puntos: suele indicar listas de precios o spam
-        if len(content) > 60 and content.count(".") > 8:
-            return True
-
-        if message.content.lower().count("http") >= 2:
-            return True
-
-        return False
-
     async def _log(self, guild: discord.Guild, embed: discord.Embed, admin: bool = False) -> None:
         """
-        Envía un embed al canal de logs correspondiente (mod_logs o admin_logs).
+        Envía un embed al canal de logs usando el LoggingService centralizado.
         """
-        config = get_or_create_guild_config(guild.id)
-        channel_id = config.admin_logs_channel if admin else config.mod_logs_channel
-        if not channel_id and admin: # Fallback to mod_logs if admin_logs not set
-            channel_id = config.mod_logs_channel
-            
-        if not channel_id:
-            return
-
-        channel = self.bot.get_channel(channel_id)
-        if channel:
-            await channel.send(embed=embed)
-
-    async def _report(self, message: discord.Message, description: str) -> None:
-        """
-        Envía un embed de alerta al canal de logs de moderación.
-        Si no hay canal de logs configurado en GuildConfig, usa el canal donde ocurrió el evento.
-        El mensaje se trunca a 512 caracteres para no romper el límite de campos de Discord.
-        """
-        config = get_or_create_guild_config(message.guild.id)
-        channel_id = config.mod_logs_channel
-        channel = self.bot.get_channel(channel_id) if channel_id else message.channel
-        embed = discord.Embed(
-            title="Moderación detectada",
-            description=description,
-            color=discord.Color.red(),
-            timestamp=datetime.utcnow(),
-        )
-        embed.add_field(name="Usuario", value=message.author.mention, inline=True)
-        embed.add_field(name="Canal", value=message.channel.mention, inline=True)
-        embed.add_field(name="Mensaje", value=message.clean_content[:512] or "(contenido no visible)", inline=False)
-
-        if channel is not None:
-            await channel.send(embed=embed)
+        await LoggingService.log_action(self.bot, guild, admin=admin, embed=embed)
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
         """
         Se ejecuta cuando un nuevo miembro se une al servidor.
-        1. Asigna el rol auto-asignado si existe.
+        1. Asigna el rol auto-asignado si existe (vía AutoRoleService).
         2. Aplica restricciones de cuenta nueva si aplica.
         3. Registra la entrada en los logs.
         """
         config = get_or_create_guild_config(member.guild.id)
         
-        # 1. Rol auto-asignado (funcionalidad principal solicitada)
-        if config.role_auto_assign:
-            role = member.guild.get_role(config.role_auto_assign)
-            if role:
-                if role < member.guild.me.top_role:
-                    try:
-                        await member.add_roles(role, reason="Rol de entrada automática")
-                    except discord.Forbidden:
-                        pass
-                else:
-                    logger.warning(f"No se pudo asignar el rol {role.name} en {member.guild.name} porque es superior al rol del bot.")
+        # 1. Rol auto-asignado
+        from services.autorole_service import AutoRoleService
+        await AutoRoleService.assign_role_to_member(member, self.bot)
 
         # 2. Restricción por cuenta nueva
         account_age = datetime.utcnow() - member.created_at.replace(tzinfo=None)
@@ -144,7 +74,7 @@ class Moderation(commands.Cog):
                     except discord.Forbidden:
                         pass
                 else:
-                    logger.warning(f"No se pudo asignar el rol de cuenta nueva {role_new.name} en {member.guild.name} por jerarquía.")
+                    logging.warning(f"No se pudo asignar el rol de cuenta nueva {role_new.name} en {member.guild.name} por jerarquía.")
 
         # 3. Logs de entrada
         embed = discord.Embed(
@@ -210,19 +140,16 @@ class Moderation(commands.Cog):
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         """
-        Dos sistemas activos en cada mensaje:
-          1. Restricción de canal: si el usuario tiene rol 'no verificado', solo puede
-             escribir en el canal de verificación; mensajes en otros canales se borran.
-          2. Anti-spam: si el mensaje es sospechoso se borra y se notifica en logs.
-        discord.Forbidden se silencia porque el bot puede no tener permiso de eliminar
-        mensajes en todos los canales (ej. canales de solo lectura para el bot).
+        Sistemas activos en cada mensaje:
+          1. Restricción de canal para no verificados.
+          2. AutoModeración por puntuación (Spam, Phishing, Scam).
         """
         if message.author.bot or not message.guild:
             return
 
         config = get_or_create_guild_config(message.guild.id)
 
-        # Restricción de canal para usuarios no verificados
+        # 1. Restricción de canal para usuarios no verificados
         if config.role_not_verified is not None and config.verification_channel is not None:
             if self._has_pending_role(message.author, config) and not self._has_verified_role(message.author, config):
                 if message.channel.id != config.verification_channel:
@@ -232,18 +159,120 @@ class Moderation(commands.Cog):
                         pass
                     await message.channel.send(
                         f"{message.author.mention}, espera a ser verificado antes de escribir en otros canales.",
-                        delete_after=10,  # El aviso se borra solo a los 10 segundos
+                        delete_after=10,
                     )
                     return
 
-        # Anti-spam: detecta y elimina mensajes sospechosos
-        if self._is_suspicious_message(message):
+        # 2. AutoModeración Inteligente (Puntuación)
+        if not getattr(config, 'automod_enabled', 0):
+            return
+
+        analysis = await AutoModService.analyze_message(message)
+        score = analysis["score"]
+        
+        if score <= 20:
+            return
+
+        # Determinar acciones basadas en umbrales configurados
+        threshold_warn = getattr(config, 'automod_threshold_warn', 21)
+        threshold_delete = getattr(config, 'automod_threshold_delete', 41)
+        threshold_timeout = getattr(config, 'automod_threshold_timeout', 61)
+        
+        rules_str = "\n".join([f"• {rule}" for rule in analysis["rules"]])
+        
+        # ACCIÓN: 61+ puntos (Borrado + Timeout + Log)
+        if score >= threshold_timeout:
             try:
                 await message.delete()
+                # Penalización automática de prestigio
+                await PrestigeService.add_prestige(
+                    message.guild.id,
+                    message.author.id,
+                    -1.0,
+                    f"AutoMod: {', '.join(analysis['rules'])}",
+                    self.bot
+                )
             except discord.Forbidden:
                 pass
+            
+            timeout_min = getattr(config, 'automod_timeout_duration', 10)
+            reason = f"AutoMod: Puntuación de riesgo {score} excedida.\nReglas:\n{rules_str}"
+            
+            try:
+                await message.author.timeout(timedelta(minutes=timeout_min), reason=reason)
+                warn_msg = f"⚠️ {message.author.mention} ha sido silenciado {timeout_min} min por seguridad (Puntaje: {score})."
+            except discord.Forbidden:
+                warn_msg = f"⚠️ {message.author.mention}, tu mensaje ha sido borrado por alta sospecha de spam/scam (Puntaje: {score})."
+            
+            await message.channel.send(warn_msg, delete_after=15)
+            await self._report_automod(message, analysis, "Borrado + Timeout")
+            return
 
-            await self._report(message, "Contenido sospechoso o spam detectado")
+        # ACCIÓN: 41-60 puntos (Borrado + Aviso + Log)
+        if score >= threshold_delete:
+            try:
+                await message.delete()
+                # Penalización automática de prestigio
+                await PrestigeService.add_prestige(
+                    message.guild.id,
+                    message.author.id,
+                    -1.0,
+                    f"AutoMod: {', '.join(analysis['rules'])}",
+                    self.bot
+                )
+            except discord.Forbidden:
+                pass
+            
+            await message.channel.send(
+                f"⚠️ {message.author.mention}, tu mensaje fue eliminado por sospecha de spam (Puntaje: {score}).",
+                delete_after=10
+            )
+            await self._report_automod(message, analysis, "Borrado")
+            return
+
+        # ACCIÓN: 21-40 puntos (Aviso al usuario)
+        if score >= threshold_warn:
+            await message.channel.send(
+                f"⚠️ {message.author.mention}, evita enviar contenido sospechoso o enlaces no permitidos.",
+                delete_after=10
+            )
+            # Solo logueamos en admin_logs para no saturar mod_logs si es solo un aviso
+            await self._report_automod(message, analysis, "Advertencia Visual", admin_only=True)
+
+    async def _report_automod(self, message: discord.Message, analysis: dict, action: str, admin_only: bool = False) -> None:
+        """Genera un reporte detallado del AutoMod."""
+        score = analysis["score"]
+        rules = "\n".join([f"• {rule}" for rule in analysis["rules"]])
+        
+        embed = discord.Embed(
+            title="AutoMod: Detección de Riesgo",
+            description=f"**Acción aplicada:** {action}",
+            color=discord.Color.red() if score >= 41 else discord.Color.orange(),
+            timestamp=datetime.utcnow()
+        )
+        embed.add_field(name="Usuario", value=f"{message.author.mention} ({message.author.id})", inline=True)
+        embed.add_field(name="Puntuación", value=str(score), inline=True)
+        embed.add_field(name="Canal", value=message.channel.mention, inline=True)
+        embed.add_field(name="Reglas Activadas", value=rules or "Ninguna", inline=False)
+        
+        content = message.clean_content[:512] or "(sin texto)"
+        embed.add_field(name="Contenido del Mensaje", value=f"```{content}```", inline=False)
+        
+        # Detalle de URLs si existen
+        if analysis["urls_info"]:
+            urls_detail = ""
+            for info in analysis["urls_info"][:5]: # Mostrar max 5
+                orig = info.get("original_domain", "desconocido")
+                final = info.get("final_domain", orig)
+                if orig != final:
+                    urls_detail += f"• `{orig}` → `{final}`\n"
+                else:
+                    urls_detail += f"• `{orig}`\n"
+            
+            if urls_detail:
+                embed.add_field(name="Dominios Detectados", value=urls_detail, inline=False)
+
+        await self._log(message.guild, embed, admin=admin_only)
 
     @app_commands.command(name="verify", description="Marca un usuario como verificado (staff)")
     @app_commands.default_permissions(kick_members=True)
@@ -279,6 +308,15 @@ class Moderation(commands.Cog):
                 if role_pending is not None and role_pending < interaction.guild.me.top_role:
                     await member.remove_roles(role_pending, reason="Usuario verificado por staff")
 
+            # Log de verificación
+            embed = discord.Embed(
+                title="Usuario Verificado",
+                description=f"**Usuario:** {member.mention}\n**Moderador:** {interaction.user.mention}",
+                color=discord.Color.green(),
+                timestamp=datetime.utcnow()
+            )
+            await self._log(interaction.guild, embed)
+            
             await interaction.response.send_message(f"{member.mention} ha sido marcado como verificado.")
         except discord.Forbidden:
             await interaction.response.send_message("Error de permisos al intentar gestionar los roles del usuario. Verifica mi posición en la lista de roles.", ephemeral=True)
@@ -316,12 +354,22 @@ class Moderation(commands.Cog):
                 if role_verified is not None and role_verified < interaction.guild.me.top_role:
                     await member.remove_roles(role_verified, reason="Usuario desverificado")
 
+            # Log de desverificación
+            embed = discord.Embed(
+                title="Usuario Desverificado",
+                description=f"**Usuario:** {member.mention}\n**Moderador:** {interaction.user.mention}",
+                color=discord.Color.orange(),
+                timestamp=datetime.utcnow()
+            )
+            await self._log(interaction.guild, embed)
+            
             await interaction.response.send_message(f"{member.mention} ha sido marcado como no verificado.")
         except discord.Forbidden:
             await interaction.response.send_message("Error de permisos al intentar gestionar los roles del usuario.", ephemeral=True)
 
     @app_commands.command(name="warn", description="Registra una advertencia para un usuario")
     @app_commands.default_permissions(kick_members=True)
+    @app_commands.checks.has_permissions(kick_members=True)
     @app_commands.describe(member="Usuario a advertir", reason="Razón de la advertencia")
     async def warn(self, interaction: discord.Interaction, member: discord.Member, reason: str):
         """
@@ -338,7 +386,7 @@ class Moderation(commands.Cog):
         )
         
         await self._log(interaction.guild, embed)
-        await interaction.response.send_message(f"Se ha registrado una advertencia para {member.mention}.", ephemeral=True)
+        await interaction.response.send_message(f"Se ha registrado una advertencia para {member.mention}.")
         
         # Opcional: Avisar al usuario por DM
         try:
@@ -348,6 +396,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name="warns", description="Muestra el historial de advertencias de un usuario")
     @app_commands.default_permissions(kick_members=True)
+    @app_commands.checks.has_permissions(kick_members=True)
     async def warns(self, interaction: discord.Interaction, member: discord.Member):
         """Slash command: /warns @usuario"""
         warnings = get_user_warnings(interaction.guild.id, member.id)
@@ -376,6 +425,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name="kick", description="Expulsa a un miembro del servidor")
     @app_commands.default_permissions(kick_members=True)
+    @app_commands.checks.has_permissions(kick_members=True)
     async def kick(self, interaction: discord.Interaction, member: discord.Member, reason: str = "Sin razón"):
         """Slash command: /kick @usuario [motivo]"""
         if member.top_role >= interaction.user.top_role:
@@ -406,6 +456,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name="ban", description="Banea a un miembro del servidor")
     @app_commands.default_permissions(ban_members=True)
+    @app_commands.checks.has_permissions(ban_members=True)
     async def ban(self, interaction: discord.Interaction, member: discord.Member, reason: str = "Sin razón", delete_message_days: int = 0):
         """Slash command: /ban @usuario [motivo]"""
         if member.top_role >= interaction.user.top_role:
@@ -436,6 +487,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name="softban", description="Banea y desbanea inmediatamente a un usuario para limpiar sus mensajes")
     @app_commands.default_permissions(ban_members=True)
+    @app_commands.checks.has_permissions(ban_members=True)
     async def softban(self, interaction: discord.Interaction, member: discord.Member, reason: str = "Sin razón"):
         """Slash command: /softban @usuario [motivo]"""
         if member.top_role >= interaction.user.top_role:
@@ -467,6 +519,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name="unban", description="Quita el baneo a un usuario")
     @app_commands.default_permissions(ban_members=True)
+    @app_commands.checks.has_permissions(ban_members=True)
     async def unban(self, interaction: discord.Interaction, user_id: str, reason: str = "Sin razón"):
         """Slash command: /unban <user_id> [motivo]"""
         try:
@@ -486,6 +539,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name="timeout", description="Aplica un tiempo muerto a un usuario")
     @app_commands.default_permissions(moderate_members=True)
+    @app_commands.checks.has_permissions(moderate_members=True)
     @app_commands.describe(minutes="Minutos de duración")
     async def timeout(self, interaction: discord.Interaction, member: discord.Member, minutes: int, reason: str = "Sin razón"):
         """Slash command: /timeout @usuario <minutos> [motivo]"""
@@ -518,6 +572,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name="purge", description="Elimina una cantidad de mensajes de un canal")
     @app_commands.default_permissions(manage_messages=True)
+    @app_commands.checks.has_permissions(manage_messages=True)
     @app_commands.describe(amount="Cantidad de mensajes a eliminar")
     async def purge(self, interaction: discord.Interaction, amount: int):
         """Slash command: /purge <cantidad>"""
@@ -535,6 +590,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name="slowmode", description="Establece el modo lento en un canal")
     @app_commands.default_permissions(manage_channels=True)
+    @app_commands.checks.has_permissions(manage_channels=True)
     async def slowmode(self, interaction: discord.Interaction, seconds: int):
         """Slash command: /slowmode <segundos>"""
         await interaction.channel.edit(slowmode_delay=seconds)
@@ -548,6 +604,57 @@ class Moderation(commands.Cog):
         await self._log(interaction.guild, embed)
         await interaction.response.send_message(f"Modo lento establecido en {seconds} segundos.")
 
+
+    @app_commands.command(name="addscam", description="Agrega un dominio o palabra a la lista negra de scam")
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
+    async def addscam(self, interaction: discord.Interaction, item: str):
+        """Agrega un item a la lista de scam (dominio o palabra)."""
+        add_to_automod_list(interaction.guild.id, "blacklist", item)
+        await interaction.response.send_message(f"✅ `{item}` agregado a la lista negra de scam.", ephemeral=True)
+
+    @app_commands.command(name="addpermitido", description="Agrega un dominio a la lista blanca")
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
+    async def addpermitido(self, interaction: discord.Interaction, dominio: str):
+        """Agrega un dominio a la lista blanca."""
+        add_to_automod_list(interaction.guild.id, "whitelist", dominio)
+        await interaction.response.send_message(f"✅ `{dominio}` agregado a la lista blanca.", ephemeral=True)
+
+    @app_commands.command(name="verificarmensaje", description="Analiza un texto para ver su puntaje de AutoMod")
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
+    async def verificarmensaje(self, interaction: discord.Interaction, texto: str):
+        """Analiza un texto simulado y muestra el puntaje."""
+        await interaction.response.defer(ephemeral=True)
+        
+        # Simulamos un mensaje para el análisis
+        # Nota: Algunos criterios como velocidad o duplicados no se verán igual
+        # pero el análisis de texto y URLs sí funcionará.
+        class MockMessage:
+            def __init__(self, content, author, guild, channel):
+                self.content = content
+                self.author = author
+                self.guild = guild
+                self.channel = channel
+                self.attachments = []
+                self.mentions = []
+
+        mock_msg = MockMessage(texto, interaction.user, interaction.guild, interaction.channel)
+        analysis = await AutoModService.analyze_message(mock_msg)
+        
+        score = analysis["score"]
+        rules = "\n".join([f"• {rule}" for rule in analysis["rules"]])
+        
+        embed = discord.Embed(
+            title="🔍 Resultado del Análisis Manual",
+            color=discord.Color.blue()
+        )
+        embed.add_field(name="Texto", value=f"```{texto[:500]}```", inline=False)
+        embed.add_field(name="Puntaje", value=str(score), inline=True)
+        embed.add_field(name="Reglas Detectadas", value=rules or "Ninguna", inline=False)
+        
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
 async def setup(bot):
     await bot.add_cog(Moderation(bot))

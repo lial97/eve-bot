@@ -139,6 +139,26 @@ Revisa `modules.json` para confirmar que el módulo está `enabled: true`. Luego
 - Espera un par de minutos después de arrancar el bot.
 - Asegúrate de que no haya múltiples instancias del bot con el mismo token.
 
+### 9.4b Un mismo comando aparece DOS VECES en el selector "/"
+
+Esto pasa si en algún momento se ejecutó `/sync <guild_id>` (por ejemplo `/sync current`)
+en ese servidor. Ese modo copia todos los comandos globales como una versión local fija
+del servidor (`copy_global_to` + `sync(guild=...)`), separada de la copia global que se
+actualiza en cada arranque del bot. Desde ese momento, cada comando existe dos veces con
+IDs distintos aunque se llamen igual.
+
+Solución (una sola vez, en el servidor afectado):
+
+```python
+guild = discord.Object(id=ID_DEL_SERVIDOR)
+bot.tree.clear_commands(guild=guild)
+await bot.tree.sync(guild=guild)
+```
+
+Después, reinicia el bot para que la sincronización global de `main.py` quede como única
+fuente de verdad. Evita usar `/sync <guild_id>` fuera de un servidor de pruebas, o límpialo
+con el snippet de arriba antes de dejarlo en paz.
+
 ### 9.5 Error de permisos
 
 El bot necesita permisos en Discord para:

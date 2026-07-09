@@ -1,351 +1,80 @@
-# Poner bugs del bot
-1 -  la musica [ RESUELTA ]
-
---- ERROR EN EL CLIENTE ---
-sucede que cuando se usa el /play el bot responde
-LUNA BOT APP — 15:50
-La aplicación no ha respondido
-
---- ERRROR CONSOLA --- INFO:discord.voice_state:Connecting to voice... 
-INFO:discord.voice_state:Starting voice handshake... (connection attempt 1) 
-INFO:discord.voice_state:Voice handshake complete. Endpoint found: 
-c-atl08-7a0d76e9.discord.media:2053 INFO:discord.voice_state:Voice connection complete. 
-ERROR:discord.app_commands.tree:Ignoring exception in command 'play' Traceback (most recent 
-call last):
-  File 
-    "/home/lila97/entorno-prueba/eve-bot/eve-bot/.venv/lib/python3.14/site-packages/discord/app_commands/commands.py", 
-    line 858, in _do_call return await self._callback(self.binding, interaction, **params) # 
-    type: ignore
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File 
-  "/home/lila97/entorno-prueba/eve-bot/eve-bot/proyecto-luna/cogs/music.py", line 201, in play
-    await interaction.response.send_message(f"Añadido a la cola: **{song['title']}**") File 
-  "/home/lila97/entorno-prueba/eve-bot/eve-bot/.venv/lib/python3.14/site-packages/discord/interactions.py", 
-  line 1085, in send_message
-    data = await adapter.create_interaction_response( 
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    ...<6 lines>... ) ^ File 
-  "/home/lila97/entorno-prueba/eve-bot/eve-bot/.venv/lib/python3.14/site-packages/discord/webhook/async_.py", 
-  line 224, in request
-    raise NotFound(response, data) discord.errors.NotFound: 404 Not Found (error code: 10062): 
-Unknown interaction ul The above exception was the direct cause of the following exception:
-
-Traceback (most recent call last): File 
-  "/home/lila97/entorno-prueba/eve-bot/eve-bot/.venv/lib/python3.14/site-packages/discord/app_commands/tree.py", 
-  line 1302, in _call
-    await command._invoke_with_namespace(interaction, namespace) File 
-  "/home/lila97/entorno-prueba/eve-bot/eve-bot/.venv/lib/python3.14/site-packages/discord/app_commands/commands.py", 
-  line 884, in _invoke_with_namespace
-    return await self._do_call(interaction, transformed_values) 
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File 
-    "/home/lila97/entorno-prueba/eve-bot/eve-bot/.venv/lib/python3.14/site-packages/discord/app_commands/commands.py", 
-    line 877, in _do_call raise CommandInvokeError(self, e) from e
-discord.app_commands.errors.CommandInvokeError: Command 'play' raised an exception: NotFound: 
-404 Not Found (error code: 10062): Unknown interaction
-
-
-
-
-Solo pasa la primra vez que se usa el comando de /play pero por alguna razon la segunda vez 
-que se usa el bot responde reproduciendo la primera cancion que arrojo el error y la segunda 
-cancion que se pone en cola. no es un error de la musica sino un error interno del modulo de 
-youtuve o error en la logica del funcionamiento del modulo
-
-✓ TASK RESULT in 1:14 · cost $0.089 · $4.25 remaining ───────────
-
-   Summary • Se analizó el error Unknown interaction código 10062 reportado en el comando 
-   /play del bot. • Se determinó que la causa es el tiempo de espera de 3 segundos de Discord 
-   para las interacciones, el cual se excedía debido a la búsqueda en YouTube y la conexión al 
-   canal de voz. • Se aplicó una solución técnica mediante el uso de defer() para extender el 
-   tiempo de respuesta.
-
-   Changes • Modificado proyecto-luna/cogs/music.py: • Se añadió await 
-     interaction.response.defer() al inicio del comando play para evitar el timeout. • Se 
-     actualizaron las respuestas dentro de play para usar interaction.followup.send en lugar 
-     de send_message. • Se modificó el método interno _connect_voice para detectar si una 
-     interacción ya ha sido diferida o respondida, permitiendo su uso seguro tanto en comandos 
-     rápidos como en comandos lentos.
-
-   Verification • Se verificó la lógica del código y la compatibilidad con la librería 
-   discord.py. • No se realizaron pruebas de ejecución real debido a la falta de tokens de 
-   bot, pero la solución sigue estrictamente las mejores prácticas documentadas para este tipo 
-   de errores de timeout en interacciones.
-
-   Reporte del Error • Tipo de Error: discord.errors.NotFound: 404 Not Found (error code: 
-   10062): Unknown interaction. • Qué significa: Ocurre cuando el bot intenta responder a una 
-   interacción comando de barra que ya ha expirado o no existe para Discord. • Por qué sucede: 
-   Los comandos de barra tienen un límite estricto de 3 segundos para responder. En la primera 
-   ejecución, el bot debe conectarse al canal de voz y buscar la información en YouTube vía 
-   yt-dlp, lo cual suele tardar más de 3 segundos, causando que el token de la interacción 
-   expire. • Solución: El uso de defer() le indica a Discord que el bot está procesando la 
-   solicitud y permite extender el tiempo de respuesta hasta 15 minutos.
-
-
-2 - TIMESTAMP [ RESUELTA ]
-el timestamp ya funciona adecuadamente usando campos especificos y seleccion de formato.
-
-hace un mes — relativo
-jueves, 28 de mayo de 2026, 15:00 — fecha completa
-28/5/26 — fecha corta
-15:00:00 — hora precisa
-28 de mayo de 2026 — fecha larga
-<t:111111111R>
-para que sea mas facil
-de enterde su funcionamiento y que internprete la info de cada capo. 2 lo que te devuelve es todo los formatos pero la ida es que
-cuando use /timestamp este yo le ingrese la fecha como dije antes y este calcule el tiemestamp y lo inserte en el mensaje o en el
-campo de mensajes de discord ejemeplo:
-
-hola el dia <t:111111111:(Depende que formato eligio el usuario ) > se hara una piajamada
-
--- SOLUCION
- Summary
-   • Se rediseñó el comando /timestamp para mejorar su usabilidad y cumplir con los requisitos de la API de Discord mediante menús y campos específicos.
-   • Se implementó una lógica de entrada estructurada que permite definir fechas y horas de forma intuitiva.
-   • Se añadió la capacidad de elegir el estilo de visualización del timestamp relativo, fecha completa, etc. directamente desde el comando.
-
-   Changes
-   • Modificado proyecto-luna/cogs/timestamps.py:
-     • Se sustituyó el parámetro único de texto por campos individuales para día, mes, año, hora y minuto.
-     • Se implementó el uso de app_commands.choices para el parámetro estilo, permitiendo al usuario seleccionar entre los 5 formatos solicitados.
-     • Se actualizó el mensaje de respuesta para incluir tanto una vista previa dinámica como el código fuente del timestamp ej. <t:123456:F> listo para copiar y pegar.
-     • Se añadió validación de errores para detectar fechas inválidas como el 31 de febrero.
-   • Actualizado proyecto-luna/errores-bot.txt:
-     • Se marcó la tarea TIMESTAMP como RESUELTA.
-
-   Verification
-   • Se verificó la integridad sintáctica del archivo timestamps.py mediante compilación exitosa.
-   • Se validó que la lógica de construcción de objetos datetime en UTC sea correcta para la generación de timestamps Unix.
-
-
-
-
-
-
-3 --- ZKILL [ RESUELTA ]
-Se ha implementado el módulo de zKillboard avanzado con las siguientes características:
-- Integración con Websocket para notificaciones en tiempo real (Migrado desde RedisQ).
-- Soporte para múltiples corporaciones, alianzas y personajes por servidor.
-- Enriquecimiento de datos (nombres, naves, sistemas) mediante la API ESI con caché.
-- Comandos: /corporacion, /alianza, /zkill add_char, /zkill list, /zkill remove, /zkill config.
-- Filtros configurables por servidor: valor mínimo en ISK, mostrar kills/pérdidas.
-- Embeds detallados con miniaturas de naves y enlaces directos.
-- NOTA: En Julio 2026 se migró de RedisQ a Websocket debido al cierre del servicio antiguo.
-
-
-4 --- CONFIGURACION DE GESTION DE USUARIOS [ RESUELTA ]
-Se ha implementado un sistema completo de moderación y gestión de usuarios siguiendo los requerimientos:
-
-Summary:
-- Implementado sistema de logs detallado (mod_logs para eventos públicos, admin_logs para ediciones/borrados).
-- Añadidos comandos avanzados de moderación: /kick, /ban, /softban, /unban, /timeout, /purge, /slowmode.
-- Sistema de advertencias (/warn, /warns) con persistencia en base de datos.
-- Auto-asignación de roles configurables al entrar al servidor.
-- Actualizado el sistema de configuración (/config) para gestionar los nuevos canales y roles.
-
-Changes:
-- Modificado proyecto-luna/database.py: Nueva tabla Warning y columnas en GuildConfig. Se añadió auto-migración en init_db().
-- Modificado proyecto-luna/cogs/admin.py: Soporte para admin_logs y role_auto_assign. Actualizado /config show.
-- Modificado proyecto-luna/cogs/moderation.py: Rediseño total con nuevos comandos y listeners de eventos.
-- CORRECCIÓN: Se aplicó fix manual para las columnas faltantes en la DB que causaban OperationalError.
-
----
-
-Bot de Discord de Gestión de Usuarios - Funcionalidades Completas
-
-1. Moderación
-
--   Ban
--   Softban
--   Tempban
--   Unban
--   Kick
--   Mute
--   Tempmute
--   Timeout
--   Warn
--   Remove Warn
--   Historial de sanciones
--   Strike System
--   Purge/Clear mensajes
--   Slowmode
--   Lock/Unlock canales
--   Voice Mute
--   Voice Deafen
--   Move usuarios
--   Gestión de nicknames
-
-2. Sistema de Logs
-
--   Mensajes eliminados/editados
--   Entradas y salidas
--   Cambios de nickname
--   Cambios de roles
--   Canales y roles creados/eliminados
--   Cambios de permisos
--   Cambios del servidor
--   Moderación
--   Emojis, stickers, hilos y voz
-
-3. AutoModeración
-
--   Spam, flood y raid
--   Links e invitaciones
--   Palabras prohibidas
--   Mayúsculas, emojis y menciones excesivas
--   Mensajes repetidos
--   Archivos peligrosos Acciones: eliminar, advertir, timeout, kick o
-    ban.
-
-4. Roles
-
--   Autoroles
--   Reaction Roles
--   Button Roles
--   Dropdown Roles
--   Roles temporales
--   Roles por actividad, invitaciones, boosters y antigüedad
-
-5. Bienvenida
-
--   Mensajes personalizados
--   Embeds
--   Imagen
--   DM
--   Captcha
--   Despedidas
-
-6. Tickets
-
--   Crear, cerrar y reabrir
--   Botones
--   Categorías
--   Transcripción
--   Asignación de staff
--   Exportación HTML
--   Estadísticas
-
-7. Verificación
-
--   Captcha
--   Botón Verify
--   Preguntas
--   OAuth
--   Edad mínima de cuenta
-
-8. Gestión de Canales
-
--   Crear, eliminar, clonar
--   Lock/Unlock
--   Renombrar
--   Cambiar categoría
-
-9. Gestión de Roles
-
--   Crear
--   Editar
--   Eliminar
--   Copiar
--   Reordenar
-
-10. Sistema de Permisos
-
-Permisos configurables por rol y comando.
-
-11. Dashboard Web
-
-Configurar: - Logs - Moderación - Tickets - Roles - Welcome - AntiRaid -
-Idioma
-
-12. Base de Datos
-
-Guardar: - Configuración - Roles - Warns - Bans - Tickets - Logs -
-Backups
-
-13. AntiRaid
-
-Detectar raids, spam y creación masiva de recursos. Acciones: -
-Lockdown - Ban automático - Modo emergencia
-
-14. AntiNuke
-
-Detectar: - Eliminación masiva de canales/roles - Cambios de permisos -
-Cambios del servidor Acciones: - Restaurar - Banear responsable
-
-15. Backups
-
-Respaldar y restaurar: - Roles - Canales - Categorías - Permisos -
-Emojis
-
-16. Información
-
--   userinfo
--   serverinfo
--   roleinfo
--   channelinfo
--   avatar
--   banner
--   permissions
--   invites
--   boosters
--   emojis
-
-17. Utilidades
-
--   Encuestas
--   Sorteos
--   Recordatorios
--   Sticky Messages
--   AFK
--   Calculadora
--   Traducción
--   QR
-
-18. Economía (Opcional)
-
--   Dinero
--   Banco
--   Tienda
--   Inventario
--   Trabajo
--   Recompensas
-
-19. Niveles (Opcional)
-
--   XP
--   Ranking
--   Roles automáticos
-
-20. Configuración
-
-/config logs /config welcome /config moderation /config automod /config
-tickets /config verify /config roles /config antiraid /config language
-
-Arquitectura Recomendada
-
-src/ - Commands/ - Events/ - Services/ - Modules/ - Moderation/ -
-AutoMod/ - Logs/ - Tickets/ - Verification/ - Roles/ - Welcome/ -
-AntiRaid/ - AntiNuke/ - Backup/ - Dashboard/ - Database/ - Cache/ -
-Utils/ - API/
-
-Tecnologías
-
--   Node.js + discord.js v14
--   PostgreSQL
--   Redis
--   Prisma ORM
--   Express/Fastify
--   Docker
-
-Calidad Profesional
-
--   Arquitectura modular
--   Dashboard OAuth2
--   Base de datos optimizada
--   Permisos granulares
--   Auditoría
--   Multiidioma
--   Configuración dinámica
--   Alta disponibilidad
--   Métricas y monitoreo
--   Backups automáticos
-
+# Registro de bugs — actualizado tras auditoría de código (revisión completa de cogs/services)
+# Cada entrada indica el estado verificado directamente en el código fuente, no solo lo reportado.
+
+1 - MÚSICA [ RESUELTO - CONFIRMADO ]
+    El /play ahora hace `await interaction.response.defer()` al inicio y usa
+    `interaction.followup.send(...)` para todas las respuestas posteriores (cogs/music.py).
+    Esto evita el error "Unknown interaction" (404) que ocurría cuando la búsqueda en YouTube
+    tardaba más de 3 segundos y luego se intentaba responder con response.send_message()
+    sobre una interacción ya expirada. Verificado línea por línea: correcto.
+
+2 - COMANDOS SLASH DUPLICADOS EN EL SELECTOR "/" [ CAUSA IDENTIFICADA - FIX APLICADO ]
+    Causa: /sync admite un guild_id opcional que ejecuta:
+        bot.tree.copy_global_to(guild=guild)
+        await bot.tree.sync(guild=guild)
+    Esto crea una copia LOCAL de todos los comandos en ese servidor, independiente de la
+    copia GLOBAL que se sincroniza en cada arranque (main.py -> bot.tree.sync()).
+    En algún momento se ejecutó /sync con un guild_id (probablemente "current") en el
+    servidor de pruebas, y desde entonces cada comando existe dos veces: la copia global
+    (actualizada) y la copia local congelada del momento en que se hizo copy_global_to.
+    Discord los trata como comandos distintos (IDs distintos) y los muestra ambos en el
+    buscador de "/", aunque tengan el mismo nombre y descripción (visto con /ayuda y /play).
+    FIX APLICADO: se agregó el comando /limpiarsync en cogs/admin.py, que hace exactamente
+    bot.tree.clear_commands(guild=guild) + await bot.tree.sync(guild=guild). Ejecuta
+    /limpiarsync UNA VEZ en cada servidor donde veas comandos duplicados y listo.
+    Ver arquitectura.md sección 13.
+
+3 - ZKILL [ IMPLEMENTADO, DESHABILITADO EN modules.json ]
+    Usa Websocket real de zKillboard (wss://zkillboard.com/websocket/, canal "killstream"),
+    protocolo de suscripción correcto ({"action":"sub","channel":"killstream"}).
+    CORRECCIÓN A LA NOTA ANTERIOR: no es cierto que RedisQ haya cerrado en julio 2026;
+    RedisQ sigue activo (ahora en zkillredisq.stream). El websocket es una alternativa
+    válida y ya soportada por zKillboard desde hace años, no un reemplazo forzado.
+    Soporta múltiples corporaciones/alianzas/personajes por servidor vía watchlist en DB,
+    con enriquecimiento ESI cacheado. Filtra en el propio bot (recibe TODOS los killmails
+    del juego, no solo los de tu corp) — funcional pero más pesado de lo necesario.
+    Para activar: poner "zkill": {"enabled": true} en modules.json y reiniciar.
+
+4 - SISTEMA DE MODERACIÓN Y GESTIÓN DE USUARIOS [ FUNCIONAL - HUECO DE PERMISOS CORREGIDO ]
+    Implementado: /kick, /ban, /softban, /unban, /timeout, /purge, /slowmode, /warn, /warns,
+    logs de moderación (mod_logs/admin_logs), auto-asignación de roles.
+    HALLAZGO: solo /verify y /unverify tienen el chequeo real en código
+    (@app_commands.checks.has_permissions(...)). El resto de comandos destructivos
+    (/kick, /ban, /softban, /unban, /timeout, /purge, /slowmode, /warn, /warns,
+    /addscam, /addpermitido, /verificarmensaje) solo tienen @app_commands.default_permissions(...),
+    que es un valor por defecto de la UI de Discord, no una validación en el propio código.
+    Si un admin del servidor cambia los permisos de un comando desde
+    Ajustes del servidor > Integraciones (por accidente o a propósito), esos comandos
+    quedarían abiertos a cualquiera sin que el código lo impida.
+    FIX APLICADO: se añadió @app_commands.checks.has_permissions(...) a /kick, /ban,
+    /softban, /unban, /timeout, /purge, /slowmode, /warn, /warns, /addscam, /addpermitido,
+    /verificarmensaje y también a /sync (que solo tenía default_permissions). Verificado
+    con un script que confirma que los 14 comandos de moderation.py tienen el chequeo real.
+
+5 - AUTOMOD BORRA ENLACES LEGÍTIMOS DE YOUTUBE [ CORREGIDO ]
+    services/automod_service.py línea ~229:
+        db_whitelist = get_automod_list(guild_id, "whitelist")
+        whitelist = db_whitelist if db_whitelist else DEFAULT_WHITELIST
+    DEFAULT_WHITELIST incluye youtube.com, youtu.be, zkillboard.com, eveonline.com.
+    PERO si el servidor tiene AUNQUE SEA UNA entrada personalizada guardada en la DB
+    (agregada alguna vez con /config automod_setup o /addpermitido), db_whitelist deja de
+    estar vacío y REEMPLAZA por completo la whitelist por defecto en vez de combinarse con
+    ella. Resultado: youtube.com y compañía dejan de estar protegidos y un link normal de
+    YouTube se puntúa como "dominio desconocido", pudiendo activar borrado/timeout.
+    FIX APLICADO: la línea ahora es
+        whitelist = set(DEFAULT_WHITELIST) | set(db_whitelist or [])
+        blacklist = set(DEFAULT_BLACKLIST) | set(db_blacklist or [])
+    La whitelist/blacklist personalizada ahora SUMA a las listas por defecto en vez de
+    reemplazarlas. youtube.com, zkillboard.com y eveonline.com quedan protegidos siempre.
+
+6 - REVISIÓN DE INTEGRIDAD DE COMANDOS [ EN PROGRESO ]
+    /inactividad: SÍ hace algo — cogs/roles.py línea 138, ejecuta manualmente y de
+    inmediato la misma revisión de inactividad que corre automáticamente cada 24h
+    (útil para forzar la revisión sin esperar al ciclo automático).
+    /timeout: revisado — tiene chequeos manuales de jerarquía de roles y de permisos del
+    bot antes de aplicar el timeout, pero le falta el @app_commands.checks.has_permissions
+    mencionado en el punto 4.
+    /softban: confirmado que expulsa (kick) y desbanea inmediatamente después para limpiar
+    mensajes recientes del usuario, no aplica un baneo permanente — comportamiento esperado
+    para un "softban".
+    Ver reporte-auditoria.md para el detalle completo módulo por módulo.

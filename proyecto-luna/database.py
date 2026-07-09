@@ -2,6 +2,7 @@
 
 from datetime import datetime
 
+from functools import lru_cache
 from sqlalchemy import BigInteger, Column, DateTime, Float, Integer, String, create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
@@ -88,6 +89,25 @@ class GuildConfig(Base):
     welcome_message = Column(String(2000), nullable=True)       # Mensaje personalizado
     welcome_enabled = Column(Integer, default=0)                # 1 para activado, 0 para desactivado
     
+    # AutoModeración (Puntuación)
+    automod_enabled = Column(Integer, default=0)                # 1 para activado, 0 para desactivado
+    automod_threshold_warn = Column(Integer, default=21)        # Umbral para advertencia
+    automod_threshold_delete = Column(Integer, default=41)      # Umbral para borrar mensaje
+    automod_threshold_timeout = Column(Integer, default=61)     # Umbral para timeout
+    automod_timeout_duration = Column(Integer, default=10)      # Duración del timeout en minutos
+    
+    # Puntajes de AutoModeración
+    automod_score_new_account = Column(Integer, default=30)
+    automod_score_shortener = Column(Integer, default=40)
+    automod_score_unknown_domain = Column(Integer, default=15)
+    automod_score_blacklist_domain = Column(Integer, default=50)
+    automod_score_scam_words = Column(Integer, default=25)
+    automod_score_mass_ping = Column(Integer, default=20)
+    automod_score_multiple_urls = Column(Integer, default=15)
+    automod_score_spam_pattern = Column(Integer, default=10)
+    automod_score_duplicate = Column(Integer, default=45)
+    automod_score_burst = Column(Integer, default=25)
+
     # Configuración de zKillboard
     zkill_min_value = Column(Float, default=0.0)                # Valor mínimo en ISK para notificar
     zkill_show_losses = Column(Integer, default=1)              # 1 para mostrar pérdidas, 0 para no
@@ -132,15 +152,28 @@ class ZkillWatchlist(Base):
     entity_name = Column(String(255), nullable=True)  # Nombre guardado para mostrar en listas
 
 
+class AutoModList(Base):
+    """
+    Tabla: automod_list
+    Listas blancas, negras y palabras de scam por servidor.
+    """
+    __tablename__ = "automod_list"
+
+    id = Column(Integer, primary_key=True)
+    guild_id = Column(BigInteger, nullable=False)
+    list_type = Column(String(20), nullable=False)  # 'whitelist', 'blacklist', 'scam_word'
+    item = Column(String(255), nullable=False)
+
+
 # ----------------------------------------------------------------
 #  FUNCIONES DE ACCESO A LA BASE DE DATOS
 # ----------------------------------------------------------------
 
+@lru_cache(maxsize=128)
 def get_or_create_guild_config(guild_id: int) -> GuildConfig:
     """
     Devuelve la config del servidor. Si no existe aún, la crea con valores nulos.
-    Usar esta función siempre que se necesite leer la config de un guild,
-    para garantizar que siempre existe un registro antes de consultarlo.
+    Implementa caché para evitar saturar la base de datos en eventos frecuentes.
     """
     with SessionLocal() as session:
         config = session.query(GuildConfig).filter_by(guild_id=guild_id).first()
@@ -148,7 +181,6 @@ def get_or_create_guild_config(guild_id: int) -> GuildConfig:
             config = GuildConfig(guild_id=guild_id)
             session.add(config)
             session.commit()
-            # refresh actualiza el objeto con los valores generados por la DB (ej: id)
             session.refresh(config)
         return config
 
@@ -156,9 +188,7 @@ def get_or_create_guild_config(guild_id: int) -> GuildConfig:
 def update_guild_config(guild_id: int, **kwargs) -> GuildConfig:
     """
     Actualiza uno o más campos de la config de un guild.
-    Uso: update_guild_config(guild_id, welcome_channel=123, role_verified=456)
-    Si el guild no tiene config todavía, la crea automáticamente.
-    Ignora silenciosamente las claves que no existan como columna en el modelo.
+    Limpia el caché de get_or_create_guild_config para reflejar los cambios.
     """
     with SessionLocal() as session:
         config = session.query(GuildConfig).filter_by(guild_id=guild_id).first()
@@ -167,12 +197,15 @@ def update_guild_config(guild_id: int, **kwargs) -> GuildConfig:
             session.add(config)
 
         for key, value in kwargs.items():
-            # hasattr evita errores si alguien pasa una clave que no existe en el modelo
             if hasattr(config, key):
                 setattr(config, key, value)
 
         session.commit()
         session.refresh(config)
+        
+        # Limpiar caché para que la próxima lectura vea los datos actualizados
+        get_or_create_guild_config.cache_clear()
+        
         return config
 
 
@@ -242,6 +275,46 @@ def get_watchlist(guild_id: int = None) -> list[ZkillWatchlist]:
         return session.query(ZkillWatchlist).all()
 
 
+def add_to_automod_list(guild_id: int, list_type: str, item: str) -> AutoModList:
+    """Añade un elemento a la lista de automoderación."""
+    with SessionLocal() as session:
+        # Normalizar item a minúsculas
+        item = item.lower().strip()
+        # Evitar duplicados
+        exists = session.query(AutoModList).filter_by(
+            guild_id=guild_id, list_type=list_type, item=item
+        ).first()
+        if exists:
+            return exists
+        
+        entry = AutoModList(guild_id=guild_id, list_type=list_type, item=item)
+        session.add(entry)
+        session.commit()
+        session.refresh(entry)
+        return entry
+
+
+def remove_from_automod_list(guild_id: int, list_type: str, item: str) -> bool:
+    """Elimina un elemento de la lista de automoderación."""
+    with SessionLocal() as session:
+        item = item.lower().strip()
+        entry = session.query(AutoModList).filter_by(
+            guild_id=guild_id, list_type=list_type, item=item
+        ).first()
+        if entry:
+            session.delete(entry)
+            session.commit()
+            return True
+        return False
+
+
+def get_automod_list(guild_id: int, list_type: str) -> list[str]:
+    """Devuelve los elementos de una lista específica para un guild."""
+    with SessionLocal() as session:
+        items = session.query(AutoModList).filter_by(guild_id=guild_id, list_type=list_type).all()
+        return [i.item for i in items]
+
+
 def init_db() -> None:
     """
     Crea todas las tablas definidas en este archivo si aún no existen.
@@ -264,6 +337,21 @@ def init_db() -> None:
             ("guild_config", "welcome_enabled", "INTEGER DEFAULT 0"),
             ("guild_config", "created_at", "DATETIME"),
             ("guild_config", "updated_at", "DATETIME"),
+            ("guild_config", "automod_enabled", "INTEGER DEFAULT 0"),
+            ("guild_config", "automod_threshold_warn", "INTEGER DEFAULT 21"),
+            ("guild_config", "automod_threshold_delete", "INTEGER DEFAULT 41"),
+            ("guild_config", "automod_threshold_timeout", "INTEGER DEFAULT 61"),
+            ("guild_config", "automod_timeout_duration", "INTEGER DEFAULT 10"),
+            ("guild_config", "automod_score_new_account", "INTEGER DEFAULT 30"),
+            ("guild_config", "automod_score_shortener", "INTEGER DEFAULT 40"),
+            ("guild_config", "automod_score_unknown_domain", "INTEGER DEFAULT 15"),
+            ("guild_config", "automod_score_blacklist_domain", "INTEGER DEFAULT 50"),
+            ("guild_config", "automod_score_scam_words", "INTEGER DEFAULT 25"),
+            ("guild_config", "automod_score_mass_ping", "INTEGER DEFAULT 20"),
+            ("guild_config", "automod_score_multiple_urls", "INTEGER DEFAULT 15"),
+            ("guild_config", "automod_score_spam_pattern", "INTEGER DEFAULT 10"),
+            ("guild_config", "automod_score_duplicate", "INTEGER DEFAULT 45"),
+            ("guild_config", "automod_score_burst", "INTEGER DEFAULT 25"),
         ]
         
         for table, column, col_type in columns_to_add:

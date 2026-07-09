@@ -6,6 +6,7 @@ from discord.ext import commands, tasks
 
 from config import INACTIVITY_DAYS
 from database import MemberActivity, get_or_create_guild_config, SessionLocal
+from services.logging_service import LoggingService
 
 
 class Roles(commands.Cog):
@@ -71,53 +72,60 @@ class Roles(commands.Cog):
 
         for guild in self.bot.guilds:
             config = get_or_create_guild_config(guild.id)
-            # Si el servidor no tiene configurado el rol Inactivo, no hay nada que hacer
             if config.role_inactive is None:
                 continue
 
             inactive_role = guild.get_role(config.role_inactive)
-            # get_role() retorna None si el rol fue eliminado del servidor
             if inactive_role is None:
                 continue
 
-            # --- PASADA 1: asignar rol a inactivos ---
+            # Obtener toda la actividad del guild de una sola vez para evitar miles de queries
             with SessionLocal() as session:
-                inactive_members = (
+                all_activity = (
                     session.query(MemberActivity)
                     .filter(MemberActivity.guild_id == guild.id)
-                    .filter(MemberActivity.last_active < threshold)
                     .all()
                 )
+            
+            # Mapear user_id -> last_active
+            activity_map = {a.user_id: a.last_active for a in all_activity}
 
-                for record in inactive_members:
-                    member = guild.get_member(record.user_id)
-                    # get_member() retorna None si el usuario ya no está en el servidor
-                    if member is None or member.bot:
-                        continue
-
-                    if inactive_role not in member.roles:
-                        try:
-                            await member.add_roles(inactive_role, reason="Inactividad de 90 días")
-                        except discord.Forbidden:
-                            pass  # El bot no tiene jerarquía suficiente para este miembro
-
-            # --- PASADA 2: quitar rol a quienes volvieron a estar activos ---
+            # --- PASADA 1: asignar rol a inactivos ---
+            # Solo iteramos sobre los miembros que el bot puede ver y que no son bots
             for member in guild.members:
                 if member.bot:
                     continue
-                if inactive_role not in member.roles:
-                    continue  # Solo procesamos a los que ya tienen el rol Inactivo
-
-                with SessionLocal() as session:
-                    activity = (
-                        session.query(MemberActivity)
-                        .filter_by(guild_id=guild.id, user_id=member.id)
-                        .first()
-                    )
-                    # Si tiene actividad reciente, le quitamos el rol Inactivo
-                    if activity is not None and activity.last_active >= threshold:
+                
+                last_active = activity_map.get(member.id)
+                
+                # Si no hay registro, se considera inactivo (o nuevo sin actividad registrada)
+                # Para evitar falsos positivos en miembros nuevos, podrías pedir que last_active exista
+                if last_active is None or last_active < threshold:
+                    if inactive_role not in member.roles:
+                        try:
+                            await member.add_roles(inactive_role, reason=f"Inactividad de {INACTIVITY_DAYS} días")
+                            await LoggingService.log_action(
+                                self.bot, guild,
+                                "Rol de Inactividad Asignado",
+                                f"El usuario {member.mention} ha sido marcado como inactivo.",
+                                discord.Color.dark_grey(),
+                                member
+                            )
+                        except discord.Forbidden:
+                            pass
+                
+                # --- PASADA 2: quitar rol a quienes volvieron a estar activos ---
+                elif last_active >= threshold:
+                    if inactive_role in member.roles:
                         try:
                             await member.remove_roles(inactive_role, reason="Usuario activo otra vez")
+                            await LoggingService.log_action(
+                                self.bot, guild,
+                                "Rol de Inactividad Removido",
+                                "El usuario ha vuelto a escribir y ya no se considera inactivo.",
+                                discord.Color.green(),
+                                member
+                            )
                         except discord.Forbidden:
                             pass
 

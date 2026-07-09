@@ -47,26 +47,27 @@ class FitAdvisor(commands.Cog):
 
     async def _request_fit(self, ship_type: str, activity: str) -> str | None:
         """
-        Llama a la API de Anthropic y devuelve el texto de la respuesta, o None si falla.
-        AVISO: Este código usa la API legacy de 'completions' (Claude 1/2).
-        Para Claude 3+ (incluyendo claude-haiku, claude-sonnet, claude-opus) hay que migrar a:
-            client.messages.create(model=..., max_tokens=..., messages=[{"role": "user", "content": prompt}])
-        El modelo 'claude-3.5-mini' no existe — usar 'claude-haiku-4-5-20251001' o similar.
-        El except genérico silencia errores de API (rate limit, key inválida) — revisar logs si !fit no responde.
+        Llama a la API de Anthropic (Messages API) y devuelve el texto de la respuesta.
         """
         if self.client is None:
             return None
 
         prompt = self._build_prompt(ship_type, activity)
         try:
-            response = self.client.completions.create(
-                model="claude-3.5-mini",
-                prompt=prompt,
-                max_tokens_to_sample=512,
-                temperature=0.7,
+            # Usamos la API de Mensajes moderna y el modelo Haiku 3.5 para velocidad y bajo costo
+            response = self.client.messages.create(
+                model="claude-3-5-haiku-latest",
+                max_tokens=1024,
+                messages=[
+                    {"role": "user", "content": prompt}
+                ]
             )
-            return getattr(response, "completion", None) or response.get("completion")
-        except Exception:
+            # Extraemos el texto de la respuesta de forma segura
+            if response.content and len(response.content) > 0:
+                return response.content[0].text
+            return None
+        except Exception as e:
+            # En producción se recomienda loguear el error 'e'
             return None
 
     @app_commands.command(name="fit", description="Asesora sobre fits para una nave y actividad")

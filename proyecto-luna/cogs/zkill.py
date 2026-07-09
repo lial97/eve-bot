@@ -11,6 +11,7 @@ from database import (
     get_or_create_guild_config, update_guild_config,
     add_to_watchlist, remove_from_watchlist, get_watchlist
 )
+from services.logging_service import LoggingService
 from utils.eve_api import ZKILL_WS_URL, get_esi_name
 from utils.helpers import format_isk
 
@@ -205,6 +206,14 @@ class Zkill(commands.Cog):
         
         if updates:
             update_guild_config(interaction.guild.id, **updates)
+            await LoggingService.log_action(
+                self.bot, interaction.guild,
+                "Configuración de zKillboard Actualizada",
+                "Se han modificado los filtros de zKillboard.",
+                discord.Color.blue(),
+                interaction.user,
+                fields={k: str(v) for k, v in updates.items()}
+            )
             await interaction.response.send_message("Configuración de zKillboard actualizada.", ephemeral=True)
         else:
             config = get_or_create_guild_config(interaction.guild.id)
@@ -227,6 +236,13 @@ class Zkill(commands.Cog):
         await interaction.response.defer()
         name = await get_esi_name(corp_id, "corporation")
         add_to_watchlist(interaction.guild.id, corp_id, "corporation", name)
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "zKillboard: Entidad Añadida",
+            f"Se ha añadido la corporación **{name}** ({corp_id}) a la lista de seguimiento.",
+            discord.Color.green(),
+            interaction.user
+        )
         await interaction.followup.send(f"Corporación **{name}** ({corp_id}) añadida a la lista de seguimiento.")
 
     @app_commands.command(name="alianza", description="Añade una alianza a la lista de seguimiento de zKill")
@@ -242,6 +258,13 @@ class Zkill(commands.Cog):
         await interaction.response.defer()
         name = await get_esi_name(alliance_id, "alliance")
         add_to_watchlist(interaction.guild.id, alliance_id, "alliance", name)
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "zKillboard: Entidad Añadida",
+            f"Se ha añadido la alianza **{name}** ({alliance_id}) a la lista de seguimiento.",
+            discord.Color.green(),
+            interaction.user
+        )
         await interaction.followup.send(f"Alianza **{name}** ({alliance_id}) añadida a la lista de seguimiento.")
 
     @zkill_group.command(name="add_char", description="Añade un personaje a la lista de seguimiento")
@@ -257,6 +280,13 @@ class Zkill(commands.Cog):
         await interaction.response.defer()
         name = await get_esi_name(char_id, "character")
         add_to_watchlist(interaction.guild.id, char_id, "character", name)
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "zKillboard: Entidad Añadida",
+            f"Se ha añadido el personaje **{name}** ({char_id}) a la lista de seguimiento.",
+            discord.Color.green(),
+            interaction.user
+        )
         await interaction.followup.send(f"Personaje **{name}** ({char_id}) añadido a la lista de seguimiento.")
 
     @zkill_group.command(name="list", description="Muestra la lista de seguimiento de este servidor")
@@ -282,6 +312,13 @@ class Zkill(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     async def remove_watchlist(self, interaction: discord.Interaction, entity_id: int):
         if remove_from_watchlist(interaction.guild.id, entity_id):
+            await LoggingService.log_action(
+                self.bot, interaction.guild,
+                "zKillboard: Entidad Eliminada",
+                f"Se ha eliminado el ID `{entity_id}` de la lista de seguimiento.",
+                discord.Color.red(),
+                interaction.user
+            )
             await interaction.response.send_message(f"ID {entity_id} eliminado de la lista.", ephemeral=True)
         else:
             await interaction.response.send_message(f"No se encontró el ID {entity_id} en la lista.", ephemeral=True)

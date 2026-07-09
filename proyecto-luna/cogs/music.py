@@ -6,6 +6,8 @@ from discord import app_commands
 from discord.ext import commands
 from yt_dlp import YoutubeDL
 
+from services.logging_service import LoggingService
+
 # Opciones para yt_dlp: solo audio, sin descargar el archivo (streaming directo).
 # noplaylist=True evita que un link de playlist de YouTube encole todo el álbum.
 YTDL_OPTIONS = {
@@ -92,6 +94,14 @@ class Music(commands.Cog):
         if text_channel is not None:
             await text_channel.send(f"Reproduciendo ahora: **{song['title']}**")
 
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Música: Iniciando Reproducción",
+            f"Reproduciendo: **{song['title']}**",
+            discord.Color.purple(),
+            interaction.user,
+            fields={"URL": song.get("webpage_url", "N/A")}
+        )
     async def _play_next(self, interaction: discord.Interaction):
         """
         Avanza al siguiente item en la cola al terminar la canción actual.
@@ -120,6 +130,15 @@ class Music(commands.Cog):
         voice_client.play(source, after=after_play)
         if text_channel is not None:
             await text_channel.send(f"Reproduciendo ahora: **{song['title']}**")
+
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Música: Siguiente Canción",
+            f"Reproduciendo ahora: **{song['title']}**",
+            discord.Color.purple(),
+            interaction.user,
+            fields={"URL": song.get("webpage_url", "N/A")}
+        )
 
     async def _connect_voice(self, interaction: discord.Interaction):
         """
@@ -159,6 +178,13 @@ class Music(commands.Cog):
 
         voice_client = await self._connect_voice(interaction)
         if voice_client is not None:
+            await LoggingService.log_action(
+                self.bot, interaction.guild,
+                "Música: Bot Conectado",
+                f"El bot se ha unido al canal de voz: **{voice_client.channel.name}**",
+                discord.Color.green(),
+                interaction.user
+            )
             await interaction.response.send_message(f"Conectado a {voice_client.channel.name}.")
 
     @app_commands.command(name="leave", description="Desconecta el bot del canal de voz")
@@ -168,8 +194,16 @@ class Music(commands.Cog):
             await interaction.response.send_message("No estoy conectado a ningún canal de voz.", ephemeral=True)
             return
 
+        channel_name = interaction.guild.voice_client.channel.name
         await interaction.guild.voice_client.disconnect()
         self.queues.pop(interaction.guild.id, None)
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Música: Bot Desconectado",
+            f"El bot ha dejado el canal de voz: **{channel_name}**",
+            discord.Color.red(),
+            interaction.user
+        )
         await interaction.response.send_message("Me he desconectado del canal de voz.")
 
     @app_commands.command(name="play", description="Reproduce una canción o añade a la cola")
@@ -224,6 +258,13 @@ class Music(commands.Cog):
         voice_client = interaction.guild.voice_client
         if voice_client.is_playing():
             voice_client.stop()
+            await LoggingService.log_action(
+                self.bot, interaction.guild,
+                "Música: Canción Saltada",
+                "Se ha saltado la canción actual.",
+                discord.Color.orange(),
+                interaction.user
+            )
             await interaction.response.send_message("Canción saltada.")
         else:
             await interaction.response.send_message("No hay reproducción activa.", ephemeral=True)
@@ -238,11 +279,18 @@ class Music(commands.Cog):
         voice_client = interaction.guild.voice_client
         voice_client.stop()
         self.queues.pop(interaction.guild.id, None)
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Música: Reproducción Detenida",
+            "Se ha detenido la música y limpiado la cola.",
+            discord.Color.red(),
+            interaction.user
+        )
         await interaction.response.send_message("Reproducción detenida y cola borrada.")
 
-    @app_commands.command(name="playlist", description="Muestra la cola de reproducción")
+    @app_commands.command(name="queue", description="Muestra la cola de reproducción")
     async def queue_command(self, interaction: discord.Interaction):
-        """Slash command: /playlist — muestra las canciones pendientes en la cola."""
+        """Slash command: /queue — muestra las canciones pendientes en la cola."""
         if interaction.guild is None:
             await interaction.response.send_message("Este comando solo funciona en servidores.", ephemeral=True)
             return
