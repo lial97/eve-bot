@@ -34,6 +34,8 @@ class Roles(commands.Cog):
         Actualiza la fecha de última actividad del miembro en cada mensaje.
         Si el miembro no tiene registro en la DB todavía, crea uno nuevo.
         Ignoramos bots y mensajes de DMs (solo registramos actividad en servidores).
+        Si el miembro tenía el rol de Inactivo puesto, se lo quitamos al instante
+        (antes esto solo pasaba en el ciclo de 24h de check_inactivity).
         """
         if message.author.bot or not message.guild:
             return
@@ -56,6 +58,27 @@ class Roles(commands.Cog):
                 # Ya existe: solo actualizamos la fecha
                 activity.last_active = datetime.utcnow()
             session.commit()
+
+        # Quitar el rol de Inactivo al instante si el miembro lo tenía puesto
+        config = get_or_create_guild_config(message.guild.id)
+        if config.role_inactive is None:
+            return
+
+        inactive_role = message.guild.get_role(config.role_inactive)
+        if inactive_role is None or inactive_role not in message.author.roles:
+            return
+
+        try:
+            await message.author.remove_roles(inactive_role, reason="Usuario volvió a escribir")
+            await LoggingService.log_action(
+                self.bot, message.guild,
+                "Rol de Inactividad Removido",
+                f"{message.author.mention} volvió a escribir y ya no se considera inactivo.",
+                discord.Color.green(),
+                message.author,
+            )
+        except discord.Forbidden:
+            pass
 
     @tasks.loop(hours=24)
     async def check_inactivity(self):
@@ -86,7 +109,7 @@ class Roles(commands.Cog):
                     .filter(MemberActivity.guild_id == guild.id)
                     .all()
                 )
-            
+
             # Mapear user_id -> last_active
             activity_map = {a.user_id: a.last_active for a in all_activity}
 
@@ -95,9 +118,9 @@ class Roles(commands.Cog):
             for member in guild.members:
                 if member.bot:
                     continue
-                
+
                 last_active = activity_map.get(member.id)
-                
+
                 # Si no hay registro, se considera inactivo (o nuevo sin actividad registrada)
                 # Para evitar falsos positivos en miembros nuevos, podrías pedir que last_active exista
                 if last_active is None or last_active < threshold:
@@ -113,7 +136,7 @@ class Roles(commands.Cog):
                             )
                         except discord.Forbidden:
                             pass
-                
+
                 # --- PASADA 2: quitar rol a quienes volvieron a estar activos ---
                 elif last_active >= threshold:
                     if inactive_role in member.roles:

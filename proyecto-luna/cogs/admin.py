@@ -6,6 +6,22 @@ from discord import app_commands
 from discord.ext import commands
 
 from config import MODULE_EXTENSIONS
+
+# Descripciones cortas para que /modulos sea autoexplicativo y para mostrar en el
+# autocompletado de /togglemodulo y /recargar (antes module_name era texto libre sin
+# ninguna pista de qué módulos existen ni qué hace cada uno).
+MODULE_DESCRIPTIONS = {
+    "admin": "Comandos de administración del bot (sync, módulos, config)",
+    "welcome": "Mensaje de bienvenida automático a nuevos miembros",
+    "moderation": "Kick/ban/timeout/warn + AutoMod por puntaje de riesgo",
+    "roles": "Rol automático de inactividad tras N días sin escribir",
+    "prestige": "Sistema de puntos de prestigio y ranking",
+    "timestamps": "Generador de timestamps con formato de Discord",
+    "music": "Reproducción de música de YouTube en canales de voz",
+    "eve_online": "zKill, precios de mercado, noticias y fit advisor de EVE Online",
+    "autorole": "Asignación automática de un rol a nuevos miembros",
+    "lunagg": "Perfiles de LoL / TFT / PUBG estilo OP.GG (/lol, /tft, /pubg)",
+}
 from database import (
     add_to_automod_list,
     get_automod_list,
@@ -31,17 +47,20 @@ class ChannelTypeSelect(discord.ui.Select):
             discord.SelectOption(label="verification", description="Canal de verificación", value="verification"),
             discord.SelectOption(label="killmails", description="Canal de killmails", value="killmails"),
             discord.SelectOption(label="announcements", description="Canal de anuncios", value="announcements"),
-            discord.SelectOption(label="config_logs", description="Canal de logs de configuración", value="config_logs"),
+            discord.SelectOption(label="config_logs", description="Canal de logs de configuración",
+                                 value="config_logs"),
             discord.SelectOption(label="admin_logs", description="Canal de logs de administración", value="admin_logs"),
         ]
-        super().__init__(placeholder="Selecciona el tipo de canal a configurar...", min_values=1, max_values=1, options=options)
+        super().__init__(placeholder="Selecciona el tipo de canal a configurar...", min_values=1, max_values=1,
+                         options=options)
         self.admin_cog = admin_cog
 
     async def callback(self, interaction: discord.Interaction):
         channel_type = self.values[0]
         guild = interaction.guild
         if guild is None:
-            await interaction.response.send_message("Este comando solo puede utilizarse en un servidor.", ephemeral=True)
+            await interaction.response.send_message("Este comando solo puede utilizarse en un servidor.",
+                                                    ephemeral=True)
             return
 
         text_channels = [c for c in guild.channels if isinstance(c, discord.TextChannel)]
@@ -199,19 +218,30 @@ class Admin(commands.Cog):
         """
         if command_name is None:
             embed = discord.Embed(
-                title="📖 Guía de Comandos - Proyecto Luna", 
+                title="📖 Guía de Comandos - Proyecto Luna",
                 description="Usa `/ayuda <comando>` para ver detalles y parámetros de un comando específico.",
                 color=discord.Color.green()
             )
-            
-            embed.add_field(name="⚙️ Configuración", value="`/config show`, `/config channel`, `/config role`, `/config module`, `/autorole set/view/disable`.", inline=False)
-            embed.add_field(name="🛡️ AutoMod & Filtros", value="`/config automod_setup`, `/config automod_list`, `/config automod_scores`, `/addscam`, `/addpermitido`, `/verificarmensaje`.", inline=False)
-            embed.add_field(name="⚖️ Moderación", value="`/verify`, `/unverify`, `/warn`, `/warns`, `/kick`, `/ban`, `/softban`, `/unban`, `/timeout`, `/purge`, `/slowmode`.", inline=False)
-            embed.add_field(name="🎵 Música", value="`/join`, `/leave`, `/play`, `/skip`, `/stop`, `/queue`.", inline=False)
-            embed.add_field(name="💎 Prestigio", value="`/prestigio`, `/rankprestigio`, `/prestigioup`, `/prestigiodown`, `/prestigioreset`.", inline=False)
+
+            embed.add_field(name="⚙️ Configuración",
+                            value="`/config show`, `/config channel`, `/config role`, `/config module`, `/autorole set/view/disable`.",
+                            inline=False)
+            embed.add_field(name="🛡️ AutoMod & Filtros",
+                            value="`/config automod_setup`, `/config automod_list`, `/config automod_scores`, `/addscam`, `/addpermitido`, `/verificarmensaje`.",
+                            inline=False)
+            embed.add_field(name="⚖️ Moderación",
+                            value="`/verify`, `/unverify`, `/warn`, `/warns`, `/kick`, `/ban`, `/softban`, `/unban`, `/timeout`, `/purge`, `/slowmode`.",
+                            inline=False)
+            embed.add_field(name="🎵 Música", value="`/join`, `/leave`, `/play`, `/skip`, `/stop`, `/queue`.",
+                            inline=False)
+            embed.add_field(name="💎 Prestigio",
+                            value="`/prestigio`, `/rankprestigio`, `/prestigioup`, `/prestigiodown`, `/prestigioreset`.",
+                            inline=False)
             embed.add_field(name="🛸 EVE Online", value="`/precio`, `/fit`, `/corporacion`, `/alianza`.", inline=False)
-            embed.add_field(name="🛠️ Utilidades", value="`/timestamp`, `/inactividad`, `/estado`, `/modulos`, `/recargar`, `/sync`, `/togglemodulo`.", inline=False)
-            
+            embed.add_field(name="🛠️ Utilidades",
+                            value="`/timestamp`, `/inactividad`, `/estado`, `/modulos`, `/recargar`, `/sync`, `/togglemodulo`.",
+                            inline=False)
+
             embed.set_footer(text="Nota: Algunos comandos requieren permisos de administrador o moderador.")
             await interaction.response.send_message(embed=embed)
             return
@@ -238,7 +268,8 @@ class Admin(commands.Cog):
         modules = self._load_modules()
         active_modules = [name for name, info in modules.items() if info.get("enabled")]
         embed = discord.Embed(title="Estado del bot", color=discord.Color.blurple())
-        embed.add_field(name="Servidor", value=interaction.guild.name if interaction.guild else "No disponible", inline=False)
+        embed.add_field(name="Servidor", value=interaction.guild.name if interaction.guild else "No disponible",
+                        inline=False)
         embed.add_field(name="Módulos activos", value=", ".join(active_modules) or "Ninguno", inline=False)
         await interaction.response.send_message(embed=embed)
 
@@ -257,13 +288,18 @@ class Admin(commands.Cog):
     async def modulos_slash(self, interaction: discord.Interaction):
         """/modulos — lista todos los módulos y su estado (solo administradores)."""
         modules = self._load_modules()
-        embed = discord.Embed(title="Estado de los módulos", color=discord.Color.blurple())
+        embed = discord.Embed(
+            title="Estado de los módulos",
+            description="Usa `/togglemodulo` para activar/desactivar y `/recargar` para aplicar cambios sin reiniciar el bot.",
+            color=discord.Color.blurple(),
+        )
         for module_name, module_data in modules.items():
             enabled = module_data.get("enabled", False)
-            description = module_data.get("category", "sin categoría")
+            category = module_data.get("category", "sin categoría")
+            help_text = MODULE_DESCRIPTIONS.get(module_name, "Sin descripción disponible")
             embed.add_field(
                 name=module_name,
-                value=f"{'✅ Activo' if enabled else '❌ Inactivo'} — {description}",
+                value=f"{'✅ Activo' if enabled else '❌ Inactivo'} — *{category}*\n{help_text}",
                 inline=False,
             )
         await interaction.response.send_message(embed=embed, ephemeral=True)
@@ -285,10 +321,19 @@ class Admin(commands.Cog):
             except commands.ExtensionNotLoaded:
                 await self.bot.load_extension(extension_path)
                 msg = f"✅ Módulo `{module_name}` cargado correctamente por primera vez."
-            
+
             await interaction.response.send_message(msg, ephemeral=True)
         except Exception as error:
-            await interaction.response.send_message(f"❌ Error cargando/recargando `{module_name}`: {error}", ephemeral=True)
+            await interaction.response.send_message(f"❌ Error cargando/recargando `{module_name}`: {error}",
+                                                    ephemeral=True)
+
+    @recargar_slash.autocomplete("module_name")
+    async def recargar_autocomplete(self, interaction: discord.Interaction, current: str):
+        return [
+            app_commands.Choice(name=f"{name} — {MODULE_DESCRIPTIONS.get(name, '')}"[:100], value=name)
+            for name in MODULE_EXTENSIONS.keys()
+            if current.lower() in name.lower()
+        ][:25]
 
     @app_commands.command(name="sync")
     @app_commands.default_permissions(administrator=True)
@@ -309,17 +354,21 @@ class Admin(commands.Cog):
                     guild = interaction.guild
                 else:
                     guild = self.bot.get_guild(int(guild_id))
-                
+
                 if not guild:
                     await interaction.followup.send("❌ Servidor no encontrado.", ephemeral=True)
                     return
-                
+
                 self.bot.tree.copy_global_to(guild=guild)
                 synced = await self.bot.tree.sync(guild=guild)
-                await interaction.followup.send(f"✅ Sincronizados {len(synced)} comandos localmente en **{guild.name}**. Son instantáneos.", ephemeral=True)
+                await interaction.followup.send(
+                    f"✅ Sincronizados {len(synced)} comandos localmente en **{guild.name}**. Son instantáneos.",
+                    ephemeral=True)
             else:
                 synced = await self.bot.tree.sync()
-                await interaction.followup.send(f"✅ Se han sincronizado {len(synced)} comandos globalmente. La propagación puede tardar hasta 1 hora.", ephemeral=True)
+                await interaction.followup.send(
+                    f"✅ Se han sincronizado {len(synced)} comandos globalmente. La propagación puede tardar hasta 1 hora.",
+                    ephemeral=True)
         except Exception as e:
             await interaction.followup.send(f"❌ Error al sincronizar: {e}", ephemeral=True)
 
@@ -364,13 +413,29 @@ class Admin(commands.Cog):
         modules = self._load_modules()
         normalized = self._normalize_module_name(module_name, modules)
         if normalized is None:
-            await interaction.response.send_message(f"No existe el módulo `{module_name}` en modules.json.", ephemeral=True)
+            await interaction.response.send_message(f"No existe el módulo `{module_name}` en modules.json.",
+                                                    ephemeral=True)
             return
 
         modules[normalized]["enabled"] = not modules[normalized].get("enabled", False)
         self._write_modules(modules)
         estado = "activado" if modules[normalized]["enabled"] else "desactivado"
-        await interaction.response.send_message(f"Módulo `{normalized}` {estado}. Reinicia el bot para aplicar el cambio.", ephemeral=True)
+        await interaction.response.send_message(
+            f"Módulo `{normalized}` {estado}. Usa `/recargar {normalized}` para aplicarlo sin reiniciar "
+            f"el bot (o reinícialo manualmente).",
+            ephemeral=True,
+        )
+
+    @togglemodulo_slash.autocomplete("module_name")
+    async def togglemodulo_autocomplete(self, interaction: discord.Interaction, current: str):
+        modules = self._load_modules()
+        choices = []
+        for name, data in modules.items():
+            estado = "✅ activo" if data.get("enabled", False) else "❌ inactivo"
+            label = f"{name} ({estado}) — {MODULE_DESCRIPTIONS.get(name, '')}"[:100]
+            if current.lower() in name.lower():
+                choices.append(app_commands.Choice(name=label, value=name))
+        return choices[:25]
 
     # -------------------------------------------------------------------------
     # Slash commands: grupo /config
@@ -383,16 +448,21 @@ class Admin(commands.Cog):
         """/config show — muestra todos los canales y roles configurados para este servidor."""
         config = get_or_create_guild_config(interaction.guild.id)
         modules = self._load_modules()
-        
+
         embed = discord.Embed(
             title="Configuración del servidor",
             description="Valores configurados actualmente para este servidor (solo módulos activos).",
             color=discord.Color.green(),
         )
 
-        def fmt_ch(ch_id): return f"<#{ch_id}>" if ch_id else "❌ No configurado"
-        def fmt_role(r_id): return f"<@&{r_id}>" if r_id else "❌ No configurado"
-        def fmt_bool(val): return "✅ Sí" if val else "❌ No"
+        def fmt_ch(ch_id):
+            return f"<#{ch_id}>" if ch_id else "❌ No configurado"
+
+        def fmt_role(r_id):
+            return f"<@&{r_id}>" if r_id else "❌ No configurado"
+
+        def fmt_bool(val):
+            return "✅ Sí" if val else "❌ No"
 
         # Canales base (siempre se muestran)
         embed.add_field(name="Canal de logs de config", value=fmt_ch(config.config_logs_channel), inline=True)
@@ -408,7 +478,9 @@ class Admin(commands.Cog):
             embed.add_field(name="Canal de moderación", value=fmt_ch(config.mod_logs_channel), inline=True)
             embed.add_field(name="Canal de verificación", value=fmt_ch(config.verification_channel), inline=True)
             embed.add_field(name="AutoMod Activo", value=fmt_bool(config.automod_enabled), inline=True)
-            embed.add_field(name="Umbrales (W/D/T)", value=f"{config.automod_threshold_warn}/{config.automod_threshold_delete}/{config.automod_threshold_timeout}", inline=True)
+            embed.add_field(name="Umbrales (W/D/T)",
+                            value=f"{config.automod_threshold_warn}/{config.automod_threshold_delete}/{config.automod_threshold_timeout}",
+                            inline=True)
             embed.add_field(name="Timeout AutoMod", value=f"{config.automod_timeout_duration} min", inline=True)
 
         # Módulo EVE Online
@@ -416,17 +488,19 @@ class Admin(commands.Cog):
             embed.add_field(name="Canal de killmails", value=fmt_ch(config.killmails_channel), inline=True)
             embed.add_field(name="Canal de anuncios", value=fmt_ch(config.announcements_channel), inline=True)
             embed.add_field(name="zKill Valor Mín.", value=format_isk(config.zkill_min_value), inline=True)
-            embed.add_field(name="zKill Kills/Losses", value=f"{fmt_bool(config.zkill_show_kills)} / {fmt_bool(config.zkill_show_losses)}", inline=True)
+            embed.add_field(name="zKill Kills/Losses",
+                            value=f"{fmt_bool(config.zkill_show_kills)} / {fmt_bool(config.zkill_show_losses)}",
+                            inline=True)
 
         # Roles (se muestran si los módulos correspondientes están activos)
         if modules.get("moderation", {}).get("enabled"):
             embed.add_field(name="Rol verificado", value=fmt_role(config.role_verified), inline=True)
             embed.add_field(name="Rol no verificado", value=fmt_role(config.role_not_verified), inline=True)
             embed.add_field(name="Rol cuenta nueva", value=fmt_role(config.role_new_account), inline=True)
-        
+
         if modules.get("roles", {}).get("enabled"):
             embed.add_field(name="Rol inactivo", value=fmt_role(config.role_inactive), inline=True)
-            
+
         if modules.get("autorole", {}).get("enabled"):
             embed.add_field(name="Rol auto-asignado", value=fmt_role(config.role_auto_assign), inline=True)
 
@@ -435,15 +509,16 @@ class Admin(commands.Cog):
         for name, info in modules.items():
             status = "✅" if info.get("enabled") else "❌"
             module_list.append(f"{status} **{name}**")
-        
+
         embed.add_field(name="Módulos del Bot", value="\n".join(module_list) or "Ninguno", inline=False)
-        
+
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @config.command(name="channel")
     @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
-    @app_commands.describe(channel_type="Tipo de canal a configurar", destination="Canal de texto donde se aplicará la configuración")
+    @app_commands.describe(channel_type="Tipo de canal a configurar",
+                           destination="Canal de texto donde se aplicará la configuración")
     @app_commands.choices(channel_type=[
         app_commands.Choice(name="Canal de bienvenida", value="welcome"),
         app_commands.Choice(name="Canal de moderación", value="mod_logs"),
@@ -453,7 +528,8 @@ class Admin(commands.Cog):
         app_commands.Choice(name="Canal de logs de configuración", value="config_logs"),
         app_commands.Choice(name="Canal de logs de administración", value="admin_logs"),
     ])
-    async def config_channel(self, interaction: discord.Interaction, channel_type: app_commands.Choice[str], destination: discord.TextChannel):
+    async def config_channel(self, interaction: discord.Interaction, channel_type: app_commands.Choice[str],
+                             destination: discord.TextChannel):
         """
         /config channel [tipo] [#canal] — asigna un canal a una función del bot.
         Discord resuelve el canal por nombre (no hay que copiar IDs manualmente).
@@ -477,7 +553,8 @@ class Admin(commands.Cog):
             discord.Color.blue(),
             interaction.user
         )
-        await interaction.response.send_message(f"Canal de configuración actualizado: **{channel_type.name}** → {destination.mention}", ephemeral=True)
+        await interaction.response.send_message(
+            f"Canal de configuración actualizado: **{channel_type.name}** → {destination.mention}", ephemeral=True)
 
     @config.command(name="role")
     @app_commands.default_permissions(administrator=True)
@@ -490,7 +567,8 @@ class Admin(commands.Cog):
         app_commands.Choice(name="Rol cuenta nueva", value="new_account"),
         app_commands.Choice(name="Rol auto-asignado", value="auto_assign"),
     ])
-    async def config_role(self, interaction: discord.Interaction, role_type: app_commands.Choice[str], target_role: discord.Role):
+    async def config_role(self, interaction: discord.Interaction, role_type: app_commands.Choice[str],
+                          target_role: discord.Role):
         """
         /config role [tipo] [@rol] — asigna un rol de Discord a una función del bot.
         Discord resuelve el rol por nombre. El valor se guarda en GuildConfig.
@@ -511,7 +589,8 @@ class Admin(commands.Cog):
             discord.Color.blue(),
             interaction.user
         )
-        await interaction.response.send_message(f"Rol actualizado: **{role_type.name}** → {target_role.mention}", ephemeral=True)
+        await interaction.response.send_message(f"Rol actualizado: **{role_type.name}** → {target_role.mention}",
+                                                ephemeral=True)
 
     @config.command(name="module")
     @app_commands.default_permissions(administrator=True)
@@ -532,7 +611,9 @@ class Admin(commands.Cog):
         desired_state = action.value == "enable"
         modules[normalized]["enabled"] = desired_state
         self._write_modules(modules)
-        await interaction.response.send_message(f"Módulo **{normalized}** {'activado' if desired_state else 'desactivado'}. Reinicia el bot para aplicar el cambio.", ephemeral=True)
+        await interaction.response.send_message(
+            f"Módulo **{normalized}** {'activado' if desired_state else 'desactivado'}. Reinicia el bot para aplicar el cambio.",
+            ephemeral=True)
 
     @config.command(name="automod_setup")
     @app_commands.default_permissions(administrator=True)
@@ -545,13 +626,13 @@ class Admin(commands.Cog):
         timeout_duration="Duración del timeout en minutos"
     )
     async def config_automod_setup(
-        self, 
-        interaction: discord.Interaction, 
-        enabled: bool = None,
-        warn_threshold: int = None,
-        delete_threshold: int = None,
-        timeout_threshold: int = None,
-        timeout_duration: int = None
+            self,
+            interaction: discord.Interaction,
+            enabled: bool = None,
+            warn_threshold: int = None,
+            delete_threshold: int = None,
+            timeout_threshold: int = None,
+            timeout_duration: int = None
     ):
         """Configura los umbrales y estado del AutoMod."""
         updates = {}
@@ -560,11 +641,11 @@ class Admin(commands.Cog):
         if delete_threshold is not None: updates["automod_threshold_delete"] = delete_threshold
         if timeout_threshold is not None: updates["automod_threshold_timeout"] = timeout_threshold
         if timeout_duration is not None: updates["automod_timeout_duration"] = timeout_duration
-        
+
         if not updates:
             await interaction.response.send_message("No has especificado ningún cambio.", ephemeral=True)
             return
-            
+
         update_guild_config(interaction.guild.id, **updates)
         await LoggingService.log_action(
             self.bot, interaction.guild,
@@ -590,33 +671,37 @@ class Admin(commands.Cog):
         app_commands.Choice(name="Palabras de Scam (Fraude)", value="scam_word"),
     ])
     async def config_automod_list(
-        self, 
-        interaction: discord.Interaction, 
-        action: app_commands.Choice[str], 
-        list_type: app_commands.Choice[str],
-        item: str = None
+            self,
+            interaction: discord.Interaction,
+            action: app_commands.Choice[str],
+            list_type: app_commands.Choice[str],
+            item: str = None
     ):
         """Gestiona las listas de dominios y palabras prohibidas."""
         guild_id = interaction.guild.id
-        
+
         if action.value == "show":
             items = get_automod_list(guild_id, list_type.value)
             if not items:
                 # Mostrar los defaults como referencia si la DB está vacía
                 from services.automod_service import DEFAULT_WHITELIST, DEFAULT_BLACKLIST, DEFAULT_SCAM_WORDS
-                if list_type.value == "whitelist": items = DEFAULT_WHITELIST
-                elif list_type.value == "blacklist": items = DEFAULT_BLACKLIST
-                else: items = DEFAULT_SCAM_WORDS
+                if list_type.value == "whitelist":
+                    items = DEFAULT_WHITELIST
+                elif list_type.value == "blacklist":
+                    items = DEFAULT_BLACKLIST
+                else:
+                    items = DEFAULT_SCAM_WORDS
                 msg = f"Lista **{list_type.name}** (Valores por defecto):\n"
             else:
                 msg = f"Lista **{list_type.name}** personalizada:\n"
-            
+
             items_str = ", ".join([f"`{i}`" for i in items])
             await interaction.response.send_message(f"{msg}{items_str}", ephemeral=True)
             return
 
         if not item:
-            await interaction.response.send_message("Debes especificar un `item` (dominio o palabra) para añadir o quitar.", ephemeral=True)
+            await interaction.response.send_message(
+                "Debes especificar un `item` (dominio o palabra) para añadir o quitar.", ephemeral=True)
             return
 
         if action.value == "add":
@@ -627,7 +712,8 @@ class Admin(commands.Cog):
             if success:
                 await interaction.response.send_message(f"✅ Eliminado `{item}` de la {list_type.name}.", ephemeral=True)
             else:
-                await interaction.response.send_message(f"❌ No se encontró `{item}` en la {list_type.name}.", ephemeral=True)
+                await interaction.response.send_message(f"❌ No se encontró `{item}` en la {list_type.name}.",
+                                                        ephemeral=True)
 
     @config.command(name="automod_scores")
     @app_commands.default_permissions(administrator=True)
@@ -643,16 +729,16 @@ class Admin(commands.Cog):
         spam_pattern="Puntos por patrón de spam (puntuación excesiva)"
     )
     async def config_automod_scores(
-        self, 
-        interaction: discord.Interaction,
-        new_account: int = None,
-        shortener: int = None,
-        unknown_domain: int = None,
-        blacklist_domain: int = None,
-        scam_words: int = None,
-        mass_ping: int = None,
-        multiple_urls: int = None,
-        spam_pattern: int = None
+            self,
+            interaction: discord.Interaction,
+            new_account: int = None,
+            shortener: int = None,
+            unknown_domain: int = None,
+            blacklist_domain: int = None,
+            scam_words: int = None,
+            mass_ping: int = None,
+            multiple_urls: int = None,
+            spam_pattern: int = None
     ):
         """Configura los puntos que suma cada regla del AutoMod."""
         updates = {}
@@ -664,11 +750,11 @@ class Admin(commands.Cog):
         if mass_ping is not None: updates["automod_score_mass_ping"] = mass_ping
         if multiple_urls is not None: updates["automod_score_multiple_urls"] = multiple_urls
         if spam_pattern is not None: updates["automod_score_spam_pattern"] = spam_pattern
-        
+
         if not updates:
             await interaction.response.send_message("No has especificado ningún cambio.", ephemeral=True)
             return
-            
+
         update_guild_config(interaction.guild.id, **updates)
         await LoggingService.log_action(
             self.bot, interaction.guild,
@@ -696,12 +782,18 @@ class Admin(commands.Cog):
             color=discord.Color.green(),
         )
         embed.add_field(name="Canal de bienvenida", value=str(config.welcome_channel or "No configurado"), inline=False)
-        embed.add_field(name="Canal de moderación", value=str(config.mod_logs_channel or "No configurado"), inline=False)
-        embed.add_field(name="Canal de verificación", value=str(config.verification_channel or "No configurado"), inline=False)
-        embed.add_field(name="Canal de killmails", value=str(config.killmails_channel or "No configurado"), inline=False)
-        embed.add_field(name="Canal de anuncios", value=str(config.announcements_channel or "No configurado"), inline=False)
-        embed.add_field(name="Canal de logs de config", value=str(config.config_logs_channel or "No configurado"), inline=False)
-        embed.add_field(name="Canal de logs de admin", value=str(config.admin_logs_channel or "No configurado"), inline=False)
+        embed.add_field(name="Canal de moderación", value=str(config.mod_logs_channel or "No configurado"),
+                        inline=False)
+        embed.add_field(name="Canal de verificación", value=str(config.verification_channel or "No configurado"),
+                        inline=False)
+        embed.add_field(name="Canal de killmails", value=str(config.killmails_channel or "No configurado"),
+                        inline=False)
+        embed.add_field(name="Canal de anuncios", value=str(config.announcements_channel or "No configurado"),
+                        inline=False)
+        embed.add_field(name="Canal de logs de config", value=str(config.config_logs_channel or "No configurado"),
+                        inline=False)
+        embed.add_field(name="Canal de logs de admin", value=str(config.admin_logs_channel or "No configurado"),
+                        inline=False)
         embed.add_field(name="Rol verificado", value=str(config.role_verified or "No configurado"), inline=False)
         embed.add_field(name="Rol no verificado", value=str(config.role_not_verified or "No configurado"), inline=False)
         embed.add_field(name="Rol inactivo", value=str(config.role_inactive or "No configurado"), inline=False)
