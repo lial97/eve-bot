@@ -61,27 +61,55 @@ async def fetch_json(url: str, params: dict | None = None) -> dict | list | None
             return await response.json()
 
 
+async def post_json(url: str, json_body) -> dict | list | None:
+    """
+    Igual que fetch_json pero para endpoints que requieren POST con body JSON
+    (ej. /universe/ids/, que reemplazó al extinto /search/ público de ESI).
+    json_body puede ser una lista o un dict según lo que pida el endpoint.
+    """
+    async with aiohttp.ClientSession() as session:
+        async with session.post(url, json=json_body, headers=DEFAULT_HEADERS, timeout=20) as response:
+            if response.status != 200:
+                body = await response.text()
+                logger.warning(
+                    "EVE API POST request failed: %s body=%s status=%s response=%s",
+                    url, json_body, response.status, body[:200],
+                )
+                return None
+            return await response.json()
+
+
 async def search_item_type(item_name: str) -> int | None:
     """
-    Busca el type_id de un item de EVE por nombre usando el endpoint ESI Search.
+    Busca el type_id de un item de EVE por nombre.
+    El endpoint público /search/ de ESI fue ELIMINADO (ya no existe, 404). El reemplazo
+    oficial es /universe/ids/, un POST que resuelve nombres a IDs para varias categorías
+    a la vez (personajes, corporaciones, items, sistemas, etc).
+    IMPORTANTE: a diferencia del viejo /search/, /universe/ids/ requiere coincidencia
+    EXACTA del nombre (sensible a mayúsculas/minúsculas), no busca por substring/parcial.
+    "hawk" o "hawk mk2" no van a encontrar "Hawk"; hay que escribir el nombre tal cual
+    aparece en el juego.
     El type_id es el identificador numérico que ESI usa para todo: mercado, naves, módulos.
-    datasource="tranquility" especifica el servidor real (no el de pruebas Singularity).
-    Retorna el primer resultado o None si no se encuentra el item.
     Lo usa cogs/prices.py para convertir el nombre escrito por el usuario en un type_id.
     """
-    url = f"{ESI_BASE}/search/"
-    params = {
-        "categories": "inventory_type",  # Busca solo entre items del juego
-        "datasource": "tranquility",
-        "language": "en",
-        "search": item_name,
-    }
-    result = await fetch_json(url, params=params)
-    if not result or "inventory_type" not in result:
+    url = f"{ESI_BASE}/universe/ids/"
+    # IMPORTANTE: ESI exige el body como un ARRAY JSON crudo (ej. ["Hawk"]), NO como
+    # {"names": ["Hawk"]} pese a que la documentación/swagger sugiere lo segundo.
+    # Es un quirk conocido de ESI, documentado en esi-issues #245 y #268 para el
+    # endpoint hermano /universe/names/ (mismo comportamiento).
+    result = await post_json(url, [item_name])
+    inventory_types = (result or {}).get("inventory_types") or []
+
+    if not inventory_types and item_name != item_name.title():
+        # Reintento con Title Case: cubre el caso típico de "hawk" -> "Hawk",
+        # ya que /universe/ids/ exige coincidencia exacta (no hace fuzzy match).
+        result = await post_json(url, [item_name.title()])
+        inventory_types = (result or {}).get("inventory_types") or []
+
+    if not inventory_types:
         return None
-    inventory = result["inventory_type"]
-    # El endpoint devuelve una lista de IDs ordenada por relevancia; tomamos el primero
-    return int(inventory[0]) if inventory else None
+    # /universe/ids/ devuelve {"id": ..., "name": ...} por cada match
+    return int(inventory_types[0]["id"])
 
 
 async def fetch_market_orders(type_id: int, region_id: int, order_type: str) -> list | None:
@@ -114,8 +142,6 @@ async def fetch_zkill_recent(corp_id: int, limit: int = 25) -> list | None:
     return await fetch_json(url)
 
 
-
-
 async def get_esi_name(entity_id: int, entity_type: str) -> str:
     """
     Obtiene el nombre de un personaje, corporación, alianza, sistema o tipo desde ESI.
@@ -141,12 +167,12 @@ async def get_esi_name(entity_id: int, entity_type: str) -> str:
 
     url = f"{ESI_BASE}/{endpoint}/"
     data = await fetch_json(url)
-    
+
     if data:
         name = data.get("name") or data.get("character_name") or "Desconocido"
         _esi_cache[cache_key] = name
         return name
-    
+
     return "Desconocido"
 
 
