@@ -1,0 +1,181 @@
+# Manual de Usuario — Luna Bot
+
+> Todos los comandos son **slash commands** (`/comando`). No hay comandos con `!`.
+> `/ayuda` dentro de Discord siempre muestra la lista actualizada de lo que está
+> activo en tu servidor — este manual es la versión detallada de esa misma lista.
+
+## 1. Primeros pasos
+
+- Escribe `/` en cualquier canal donde esté el bot para ver los comandos disponibles.
+- `/ayuda` sin argumentos: lista todos los comandos agrupados por categoría.
+- `/ayuda <comando>`: muestra el uso detallado de un comando específico, incluyendo
+  subcomandos (ej. `/ayuda zkill corporacion`).
+- Algunos comandos requieren permisos de administrador o moderador — si no tienes
+  permisos, Discord ni siquiera te los va a mostrar como opción, o el bot te
+  avisará que no tienes permisos suficientes.
+
+## 2. Administración del bot (`/config`, `/modulos`...)
+
+Solo administradores del servidor.
+
+| Comando | Qué hace |
+|---|---|
+| `/config show` | Muestra todos los canales, roles y umbrales configurados — solo los de módulos activos. |
+| `/config channel <tipo> <#canal>` | Asigna un canal a una función (bienvenida, logs de mod, verificación, killmails, anuncios, logs de config). |
+| `/config role <tipo> <@rol>` | Asigna un rol a una función (verificado, no verificado, inactivo, cuenta nueva). |
+| `/config module <módulo> <enable/disable>` | Activa/desactiva un módulo (alternativa a `/togglemodulo`). |
+| `/config automod_setup` | Configura umbrales y estado del AutoMod. |
+| `/config automod_list <acción> <lista> <item>` | Añade/quita dominios o palabras de la whitelist/blacklist. |
+| `/config automod_scores` | Ajusta cuántos puntos suma cada regla del AutoMod. |
+| `/modulos` | Lista todos los módulos del bot, su estado (activo/inactivo) y qué hace cada uno. |
+| `/togglemodulo <módulo>` | Activa/desactiva un módulo en `modules.json` (con autocompletado). Requiere reiniciar o `/recargar` para aplicar. |
+| `/recargar <módulo>` | Recarga un módulo sin reiniciar el bot completo (con autocompletado). |
+| `/sync [guild_id]` | Sincroniza los slash commands. Sin argumento: global. Con `guild_id`: copia local instantánea (solo para pruebas). |
+| `/limpiarsync [guild_id]` | Arregla comandos duplicados en el selector `/` de un servidor. |
+| `/estado` | Muestra el servidor actual y los módulos activos. |
+| `/ayuda [comando]` | Ayuda general o de un comando específico. |
+
+## 3. Bienvenida (`/welcome`)
+
+| Comando | Qué hace |
+|---|---|
+| `/welcome enable` / `disable` | Activa/desactiva el mensaje de bienvenida automático. |
+| `/welcome set_channel <canal>` | Define el canal donde se publica la bienvenida. |
+| `/welcome set_message <mensaje>` | Personaliza el texto del mensaje. |
+| `/welcome preview` | Muestra cómo se vería el mensaje sin publicarlo de verdad. |
+| `/welcome status` | Muestra la configuración actual. |
+| `/welcome reset` | Restaura el mensaje predeterminado. |
+
+## 4. Moderación
+
+| Comando | Qué hace |
+|---|---|
+| `/verify <miembro>` | Marca a un miembro como verificado. |
+| `/unverify <miembro>` | Quita la verificación. |
+| `/warn <miembro> <razón>` | Registra una advertencia (el usuario recibe un DM). |
+| `/warns <miembro>` | Muestra el historial de advertencias de alguien. |
+| `/kick <miembro> [razón]` | Expulsa a un miembro. |
+| `/ban <miembro> [razón] [días de mensajes a borrar]` | Banea a un miembro. |
+| `/softban <miembro> [razón]` | Banea y desbanea de inmediato — limpia mensajes recientes sin dejarlo baneado permanentemente. |
+| `/unban <user_id> [razón]` | Quita un baneo (por ID, ya que el usuario no está en el servidor). |
+| `/timeout <miembro> <minutos> [razón]` | Aplica un timeout temporal. |
+| `/purge <cantidad>` | Borra varios mensajes de golpe en un canal. |
+| `/slowmode <segundos>` | Configura el modo lento de un canal. |
+| `/addscam <dominio o palabra>` | Añade algo a la lista negra de AutoMod (scam). |
+| `/addpermitido <dominio>` | Añade un dominio a la whitelist de AutoMod (se suma a la lista por defecto, no la reemplaza). |
+| `/verificarmensaje <texto>` | Analiza un texto y muestra qué puntaje de AutoMod obtendría, sin publicarlo. |
+
+**AutoMod automático:** además de estos comandos, el bot analiza cada mensaje (y el
+texto dentro de imágenes adjuntas) y advierte, borra, o aplica timeout automático
+según el puntaje configurado con `/config automod_setup`.
+
+## 5. Actividad e inactividad
+
+| Comando | Qué hace |
+|---|---|
+| `/inactividad` | Fuerza ya mismo la revisión de inactividad (normalmente corre sola cada 24h). |
+
+Si tenías el rol de inactivo y vuelves a escribir, se te quita automáticamente al
+instante — no hace falta esperar a la próxima revisión.
+
+## 6. Prestigio
+
+| Comando | Qué hace |
+|---|---|
+| `/prestigio [miembro]` | Muestra los puntos de prestigio de alguien (o los tuyos si no especificas). |
+| `/rankprestigio` | Top 10 de prestigio del servidor. |
+| `/prestigioup <miembro> <puntos> [razón]` | Otorga prestigio manualmente (admin). |
+| `/prestigiodown <miembro> [razón]` | Penaliza a un usuario (admin). |
+| `/prestigioreset <miembro>` | Reinicia el prestigio de alguien a 0 (admin). |
+
+## 7. Utilidades
+
+| Comando | Qué hace |
+|---|---|
+| `/timestamp <día> <mes> <año> <hora> <minuto> <estilo>` | Genera un timestamp con formato nativo de Discord. |
+
+## 8. Música
+
+| Comando | Qué hace |
+|---|---|
+| `/join` | El bot entra a tu canal de voz actual. |
+| `/leave` | El bot sale del canal de voz y vacía la lista de reproducción. |
+| `/play <búsqueda o URL>` | Busca y reproduce (o encola si ya suena algo). |
+| `/skip` | Salta a la siguiente canción (funciona incluso si está en pausa). |
+| `/stop` | **Pausa** la reproducción — no borra la lista ni desconecta. |
+| `/resume` | Reanuda justo por donde quedó tras `/stop`. |
+| `/playlist` | Muestra la lista de reproducción pendiente. |
+
+> Antes `/stop` borraba toda la lista de reproducción; ahora solo pausa, y
+> `/resume` retoma exactamente donde quedó. Si quieres vaciar todo de verdad, usa
+> `/leave`.
+
+## 9. EVE Online (módulo `eve_online`)
+
+### Precios de mercado
+
+| Comando | Qué hace |
+|---|---|
+| `/precio <nombre del item>` | Busca el precio del item en el mercado de Jita (mejor compra, mejor venta, promedios). El nombre debe ser el nombre real del item en el juego (se intenta también con mayúscula inicial automáticamente). |
+
+### zKillboard — notificaciones de bajas
+
+Solo administradores pueden configurar la watchlist; las notificaciones son
+automáticas una vez configurada.
+
+| Comando | Qué hace |
+|---|---|
+| `/zkill corporacion <id>` | Añade una corporación a vigilar (admin). |
+| `/zkill alianza <id>` | Añade una alianza a vigilar (admin). |
+| `/zkill add_char <id>` | Añade un personaje a vigilar. |
+| `/zkill list` | Muestra la lista de vigilancia actual. |
+| `/zkill remove <id>` | Quita una entidad de la lista. |
+| `/zkill config <valor mínimo> <mostrar kills> <mostrar losses>` | Ajusta filtros de qué se notifica. |
+
+### Fit Advisor
+
+| Comando | Qué hace |
+|---|---|
+| `/fit <nave> <actividad>` | Sugerencia de fit para una nave y actividad, generada con IA (Claude). Requiere `ANTHROPIC_API_KEY` configurada. |
+
+### Noticias oficiales
+
+Automático — no requiere comando. El bot publica noticias nuevas de EVE Online cada
+6 horas en el canal de anuncios configurado.
+
+## 10. LunaGG — perfiles de otros juegos
+
+| Comando | Qué hace |
+|---|---|
+| `/lol <usuario> [región]` | Perfil de League of Legends. `usuario` en formato `Nombre#TAG`. |
+| `/tft <usuario> [región]` | Perfil de Teamfight Tactics, mismo formato de usuario. |
+| `/pubg <usuario> [región]` | Perfil de PUBG (nombre exacto de jugador). |
+| `/lunagg enable` / `disable` | Activa/desactiva el módulo (admin). |
+
+**Nota:** requiere `RIOT_API_KEY` y `PUBG_API_KEY` configuradas para funcionar.
+
+## 11. Rol automático (AutoRole)
+
+| Comando | Qué hace |
+|---|---|
+| `/autorole set <@rol>` | Define el rol que se asigna automáticamente a nuevos miembros. |
+| `/autorole view` | Muestra el rol configurado actualmente. |
+| `/autorole disable` | Desactiva la asignación automática. |
+
+## 12. Preguntas frecuentes
+
+**¿Por qué no veo un comando que sé que existe?**
+El módulo al que pertenece probablemente está desactivado. Un administrador puede
+revisar con `/modulos` y activarlo con `/togglemodulo`.
+
+**¿Por qué `/precio` no encuentra mi item?**
+La búsqueda necesita el nombre exacto del item tal como aparece en el juego (el
+bot prueba automáticamente con la primera letra en mayúscula, pero no hace
+búsqueda parcial/difusa).
+
+**Veo el mismo comando dos veces en el selector `/`.**
+Pídele a un administrador que ejecute `/limpiarsync` en el servidor.
+
+**Escribí al bot por privado (DM), ¿pasa algo?**
+No — el bot ignora completamente los mensajes directos, no hay ningún comando ni
+procesamiento de texto libre por DM.
