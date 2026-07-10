@@ -210,58 +210,108 @@ class Admin(commands.Cog):
     # Slash commands: ayuda y estado
     # -------------------------------------------------------------------------
 
+    # Nombres bonitos para agrupar comandos por cog en /ayuda. Si aparece un cog nuevo
+    # que no está aquí, se muestra con su nombre de clase tal cual (no rompe nada).
+    COG_LABELS = {
+        "Admin": "⚙️ Administración",
+        "Welcome": "👋 Bienvenida",
+        "Moderation": "⚖️ Moderación & AutoMod",
+        "Roles": "🕒 Actividad",
+        "PrestigeCog": "💎 Prestigio",
+        "Timestamps": "🛠️ Utilidades",
+        "Music": "🎵 Música",
+        "Zkill": "🛸 EVE Online — zKill",
+        "Prices": "🛸 EVE Online — Precios",
+        "EventsEve": "🛸 EVE Online — Noticias",
+        "FitAdvisor": "🛸 EVE Online — Fit Advisor",
+        "AutoRole": "🎭 Auto-rol",
+        "LunaGG": "🎮 LunaGG (LoL/TFT/PUBG)",
+    }
+
+    def _find_command(self, name: str):
+        """Busca un comando (o subcomando) por su nombre completo, ej. 'zkill corporacion'."""
+        target = name.strip().lstrip("/").lower()
+        for cmd in self.bot.tree.walk_commands():
+            if cmd.qualified_name.lower() == target:
+                return cmd
+        return None
+
     async def _send_help_embed(self, interaction: discord.Interaction, command_name: str | None = None):
         """
-        Muestra un embed de ayuda completo.
-        Sin argumento: embed general con todos los comandos agrupados por categoría.
-        Con argumento: busca un comando slash por nombre y muestra su descripción.
+        Muestra un embed de ayuda completo, generado en vivo a partir de los comandos
+        realmente registrados en el bot (bot.tree.walk_commands() incluye subcomandos
+        de grupos, ej. "zkill corporacion"). Como un módulo desactivado en modules.json
+        nunca llega a cargarse ni a registrar sus comandos, esta lista automáticamente
+        solo muestra lo que está activo — no hace falta filtrar nada a mano.
         """
-        if command_name is None:
-            embed = discord.Embed(
-                title="📖 Guía de Comandos - Proyecto Luna",
-                description="Usa `/ayuda <comando>` para ver detalles y parámetros de un comando específico.",
-                color=discord.Color.green()
-            )
+        if command_name is not None:
+            command = self._find_command(command_name)
+            if command is None:
+                await interaction.response.send_message(
+                    f"No encontré un comando llamado `{command_name}`. Usa `/ayuda` (sin argumentos) "
+                    f"para ver la lista completa de comandos disponibles ahora mismo.",
+                    ephemeral=True,
+                )
+                return
 
-            embed.add_field(name="⚙️ Configuración",
-                            value="`/config show`, `/config channel`, `/config role`, `/config module`, `/autorole set/view/disable`.",
-                            inline=False)
-            embed.add_field(name="🛡️ AutoMod & Filtros",
-                            value="`/config automod_setup`, `/config automod_list`, `/config automod_scores`, `/addscam`, `/addpermitido`, `/verificarmensaje`.",
-                            inline=False)
-            embed.add_field(name="⚖️ Moderación",
-                            value="`/verify`, `/unverify`, `/warn`, `/warns`, `/kick`, `/ban`, `/softban`, `/unban`, `/timeout`, `/purge`, `/slowmode`.",
-                            inline=False)
-            embed.add_field(name="🎵 Música", value="`/join`, `/leave`, `/play`, `/skip`, `/stop`, `/queue`.",
-                            inline=False)
-            embed.add_field(name="💎 Prestigio",
-                            value="`/prestigio`, `/rankprestigio`, `/prestigioup`, `/prestigiodown`, `/prestigioreset`.",
-                            inline=False)
-            embed.add_field(name="🛸 EVE Online", value="`/precio`, `/fit`, `/corporacion`, `/alianza`.", inline=False)
-            embed.add_field(name="🛠️ Utilidades",
-                            value="`/timestamp`, `/inactividad`, `/estado`, `/modulos`, `/recargar`, `/sync`, `/togglemodulo`.",
-                            inline=False)
-
-            embed.set_footer(text="Nota: Algunos comandos requieren permisos de administrador o moderador.")
-            await interaction.response.send_message(embed=embed)
-            return
-
-        # Buscamos el comando en el árbol de slash commands del bot
-        command = self.bot.tree.get_command(command_name, guild=None)
-        if command is not None:
-            embed = discord.Embed(title=f"Ayuda: {command.name}", color=discord.Color.blue())
-            signature = " ".join(f"<{param.name}>" for param in command.parameters)
-            embed.add_field(name="Uso", value=f"/{command.name} {signature}".strip(), inline=False)
+            embed = discord.Embed(title=f"Ayuda: /{command.qualified_name}", color=discord.Color.blue())
+            params = getattr(command, "parameters", [])
+            if params:
+                signature = " ".join(
+                    f"<{p.name}>" if p.required else f"[{p.name}]" for p in params
+                )
+            else:
+                signature = ""
+            embed.add_field(name="Uso", value=f"/{command.qualified_name} {signature}".strip(), inline=False)
             embed.add_field(name="Descripción", value=command.description or "Sin descripción", inline=False)
-            await interaction.response.send_message(embed=embed)
+            await interaction.response.send_message(embed=embed, ephemeral=True)
             return
 
-        await interaction.response.send_message(f"No encontré un comando llamado `{command_name}`.")
+        # Vista general: agrupamos todos los comandos invocables (no los grupos en sí,
+        # ya que un grupo como /zkill no se ejecuta solo) por el cog al que pertenecen.
+        groups: dict[str, list] = {}
+        for cmd in self.bot.tree.walk_commands():
+            if isinstance(cmd, app_commands.Group):
+                continue
+            cog_name = cmd.binding.__class__.__name__ if cmd.binding else "General"
+            groups.setdefault(cog_name, []).append(cmd)
+
+        embed = discord.Embed(
+            title="📖 Guía de Comandos — Luna Bot",
+            description=(
+                "Usa `/ayuda <comando>` para ver el detalle de cualquiera de estos "
+                "(ej. `/ayuda zkill corporacion`).\nEsta lista se genera en vivo: solo "
+                "aparecen comandos de módulos actualmente activos."
+            ),
+            color=discord.Color.green(),
+        )
+        for cog_name in sorted(groups, key=lambda n: self.COG_LABELS.get(n, n)):
+            label = self.COG_LABELS.get(cog_name, cog_name)
+            cmds = sorted(groups[cog_name], key=lambda c: c.qualified_name)
+            value = ", ".join(f"`/{c.qualified_name}`" for c in cmds)
+            if len(value) > 1024:  # límite de Discord por campo de embed
+                value = value[:1000] + "…"
+            embed.add_field(name=label, value=value, inline=False)
+
+        embed.set_footer(text="Algunos comandos requieren permisos de administrador o moderador.")
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @app_commands.command(name="ayuda")
+    @app_commands.describe(comando="Nombre del comando a consultar (ej. 'ban' o 'zkill corporacion')")
     async def ayuda_slash(self, interaction: discord.Interaction, comando: str | None = None):
         """/ayuda [comando] — muestra ayuda general o detalles de un comando específico."""
         await self._send_help_embed(interaction, comando)
+
+    @ayuda_slash.autocomplete("comando")
+    async def ayuda_autocomplete(self, interaction: discord.Interaction, current: str):
+        current = current.lower()
+        choices = []
+        for cmd in self.bot.tree.walk_commands():
+            if isinstance(cmd, app_commands.Group):
+                continue
+            if current in cmd.qualified_name.lower():
+                choices.append(app_commands.Choice(name=cmd.qualified_name, value=cmd.qualified_name))
+        return choices[:25]
 
     async def _send_status_embed(self, interaction: discord.Interaction):
         """Lógica compartida entre /status y /estado."""

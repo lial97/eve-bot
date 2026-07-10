@@ -32,7 +32,7 @@ class Music(commands.Cog):
     Cog de música — reproduce audio de YouTube en canales de voz usando yt_dlp + FFmpeg.
     Cola de reproducción en memoria (self.queues), una por servidor.
     Requiere: pip install yt-dlp discord.py[voice] y FFmpeg instalado en el sistema.
-    Comandos: !join, !leave, !play, !skip, !stop, !queue
+    Comandos: /join, /leave, /play, /skip, /stop (pausa), /resume, /playlist
     """
 
     def __init__(self, bot):
@@ -256,7 +256,7 @@ class Music(commands.Cog):
             return
 
         voice_client = interaction.guild.voice_client
-        if voice_client.is_playing():
+        if voice_client.is_playing() or voice_client.is_paused():
             voice_client.stop()
             await LoggingService.log_action(
                 self.bot, interaction.guild,
@@ -269,39 +269,70 @@ class Music(commands.Cog):
         else:
             await interaction.response.send_message("No hay reproducción activa.", ephemeral=True)
 
-    @app_commands.command(name="stop", description="Detiene la reproducción y borra la cola")
+    @app_commands.command(name="stop", description="Pausa la reproducción (usa /resume para continuar por donde quedó)")
     async def stop(self, interaction: discord.Interaction):
-        """Slash command: /stop — detiene la reproducción y borra la cola."""
+        """
+        Slash command: /stop — pausa la reproducción SIN borrar la cola ni desconectar.
+        Antes /stop detenía todo y borraba la cola; ahora es una pausa real: usa /resume
+        para retomar exactamente por donde iba (discord.py pausa el stream de FFmpeg
+        directamente, no hay que re-buscar ni re-descargar nada).
+        Si quieres vaciar la cola y desconectar del todo, usa /leave.
+        """
         if interaction.guild is None or interaction.guild.voice_client is None:
             await interaction.response.send_message("No estoy reproduciendo nada.", ephemeral=True)
             return
 
         voice_client = interaction.guild.voice_client
-        voice_client.stop()
-        self.queues.pop(interaction.guild.id, None)
+        if not voice_client.is_playing():
+            await interaction.response.send_message("No hay ninguna canción reproduciéndose ahora mismo.", ephemeral=True)
+            return
+
+        voice_client.pause()
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Música: Reproducción Detenida",
-            "Se ha detenido la música y limpiado la cola.",
-            discord.Color.red(),
+            "Música: Reproducción Pausada",
+            "Se ha pausado la música. Usa /resume para continuar.",
+            discord.Color.orange(),
             interaction.user
         )
-        await interaction.response.send_message("Reproducción detenida y cola borrada.")
+        await interaction.response.send_message("⏸️ Reproducción pausada. Usa `/resume` para continuar por donde quedó.")
 
-    @app_commands.command(name="queue", description="Muestra la cola de reproducción")
-    async def queue_command(self, interaction: discord.Interaction):
-        """Slash command: /queue — muestra las canciones pendientes en la cola."""
+    @app_commands.command(name="resume", description="Reanuda la música pausada con /stop")
+    async def resume(self, interaction: discord.Interaction):
+        """Slash command: /resume — reanuda la reproducción pausada, desde el mismo punto."""
+        if interaction.guild is None or interaction.guild.voice_client is None:
+            await interaction.response.send_message("No estoy conectado a ningún canal de voz.", ephemeral=True)
+            return
+
+        voice_client = interaction.guild.voice_client
+        if not voice_client.is_paused():
+            await interaction.response.send_message("No hay ninguna reproducción pausada ahora mismo.", ephemeral=True)
+            return
+
+        voice_client.resume()
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Música: Reproducción Reanudada",
+            "Se ha reanudado la música.",
+            discord.Color.green(),
+            interaction.user
+        )
+        await interaction.response.send_message("▶️ Reproducción reanudada.")
+
+    @app_commands.command(name="playlist", description="Muestra la lista de reproducción actual")
+    async def playlist_command(self, interaction: discord.Interaction):
+        """Slash command: /playlist — muestra las canciones pendientes en la cola (antes /queue)."""
         if interaction.guild is None:
             await interaction.response.send_message("Este comando solo funciona en servidores.", ephemeral=True)
             return
 
         queue = self._get_queue(interaction.guild.id)
         if not queue:
-            await interaction.response.send_message("La cola de reproducción está vacía.", ephemeral=True)
+            await interaction.response.send_message("La lista de reproducción está vacía.", ephemeral=True)
             return
 
         lines = [f"{index + 1}. {item['title']}" for index, item in enumerate(queue)]
-        await interaction.response.send_message("Cola de reproducción:\n" + "\n".join(lines))
+        await interaction.response.send_message("Lista de reproducción:\n" + "\n".join(lines))
 
 
 async def setup(bot):
