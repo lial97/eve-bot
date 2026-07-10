@@ -40,6 +40,8 @@ class Music(commands.Cog):
         # Colas en memoria: {guild_id: [{"title": ..., "url": ..., "webpage_url": ...}]}
         # Se borran al reiniciar el bot o al usar !leave / !stop.
         self.queues = {}
+        # Tareas de desconexión automática: {guild_id: asyncio.Task}
+        self.disconnect_tasks = {}
         self.ytdl = YoutubeDL(YTDL_OPTIONS)
 
     def _get_queue(self, guild_id: int) -> list:
@@ -106,14 +108,19 @@ class Music(commands.Cog):
         """
         Avanza al siguiente item en la cola al terminar la canción actual.
         Se llama automáticamente desde el callback after_play de FFmpeg.
-        Si la cola está vacía, el bot se queda en el canal sin reproducir nada.
+        Si la cola está vacía, el bot inicia un temporizador de 5 minutos para desconectarse.
         """
         if interaction.guild is None:
             return
 
         queue = self._get_queue(interaction.guild.id)
         if not queue:
+            # Si la cola está vacía, iniciamos el temporizador de desconexión
+            self.bot.loop.create_task(self._schedule_disconnect(interaction))
             return
+        
+        # Si hay canciones, nos aseguramos de que no haya una tarea de desconexión pendiente
+        self._cancel_disconnect_task(interaction.guild.id)
         voice_client = interaction.guild.voice_client
         if voice_client is None:
             return
@@ -140,6 +147,46 @@ class Music(commands.Cog):
             fields={"URL": song.get("webpage_url", "N/A")}
         )
 
+    async def _schedule_disconnect(self, interaction: discord.Interaction):
+        """Programa la desconexión automática tras 5 minutos de inactividad."""
+        guild_id = interaction.guild.id
+        
+        # Cancelar cualquier tarea previa por si acaso
+        self._cancel_disconnect_task(guild_id)
+        
+        # Crear la nueva tarea
+        task = self.bot.loop.create_task(self._disconnect_after_delay(interaction, 300))
+        self.disconnect_tasks[guild_id] = task
+
+    def _cancel_disconnect_task(self, guild_id: int):
+        """Cancela la tarea de desconexión si existe."""
+        task = self.disconnect_tasks.pop(guild_id, None)
+        if task:
+            task.cancel()
+
+    async def _disconnect_after_delay(self, interaction: discord.Interaction, delay: int):
+        """Espera el tiempo indicado y desconecta al bot si no hay nada en reproducción."""
+        try:
+            await asyncio.sleep(delay)
+            voice_client = interaction.guild.voice_client
+            if voice_client and not voice_client.is_playing() and not self._get_queue(interaction.guild.id):
+                await voice_client.disconnect()
+                self.queues.pop(interaction.guild.id, None)
+                self.disconnect_tasks.pop(interaction.guild.id, None)
+                
+                if interaction.channel:
+                    await interaction.channel.send("Me he desconectado automáticamente por inactividad (5 minutos sin canciones en cola).")
+                
+                await LoggingService.log_action(
+                    self.bot, interaction.guild,
+                    "Música: Auto-Desconexión",
+                    "El bot se ha desconectado automáticamente por inactividad.",
+                    discord.Color.red(),
+                    self.bot.user
+                )
+        except asyncio.CancelledError:
+            pass
+
     async def _connect_voice(self, interaction: discord.Interaction):
         """
         Conecta el bot al canal de voz del autor del comando.
@@ -163,7 +210,7 @@ class Music(commands.Cog):
             return None
 
         channel = author.voice.channel
-        return await channel.connect()
+        return await channel.connect(self_deaf=True)
 
     @app_commands.command(name="join", description="Conecta el bot al canal de voz del usuario")
     async def join(self, interaction: discord.Interaction):
@@ -197,6 +244,7 @@ class Music(commands.Cog):
         channel_name = interaction.guild.voice_client.channel.name
         await interaction.guild.voice_client.disconnect()
         self.queues.pop(interaction.guild.id, None)
+        self._cancel_disconnect_task(interaction.guild.id)
         await LoggingService.log_action(
             self.bot, interaction.guild,
             "Música: Bot Desconectado",
@@ -242,6 +290,9 @@ class Music(commands.Cog):
         }
         queue = self._get_queue(interaction.guild.id)
         queue.append(song)
+
+        # Si había una tarea de desconexión, la cancelamos porque ya hay música
+        self._cancel_disconnect_task(interaction.guild.id)
 
         await interaction.followup.send(f"Añadido a la cola: **{song['title']}**")
 
