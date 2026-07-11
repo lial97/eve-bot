@@ -42,11 +42,15 @@ class EventsEve(commands.Cog):
         if not self.check_news.is_running():
             self.check_news.start()
 
-    @tasks.loop(hours=6, wait_first=True)
+    @tasks.loop(hours=6)
     async def check_news(self):
         """
         Tarea que corre cada 6 horas para buscar y publicar noticias nuevas.
-        wait_first=True espera 6 horas antes de la primera ejecución (no dispara al arrancar).
+        La primera ejecución dispara de inmediato al llamar check_news.start() (comportamiento
+        normal de discord.py); si se necesita retrasar el primer disparo, hay que hacerlo con
+        un @check_news.before_loop que duerma antes de continuar, no con un kwarg del decorador
+        (tasks.loop no acepta "wait_first", eso no existe en discord.py y rompía la carga de
+        todo el paquete eve_online, incluido zkill).
         Flujo: descarga ambos feeds → filtra por seen_links → publica en todos los servidores.
         Los artículos se ordenan por fecha de publicación (más antiguos primero) para
         que el feed del canal quede en orden cronológico.

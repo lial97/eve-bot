@@ -28,25 +28,21 @@
       "enabled": true,
       "category": "entretenimiento"
     },
-    "zkill": {
-      "enabled": false,
-      "category": "eve_online"
-    },
-    "prices": {
-      "enabled": false,
-      "category": "eve_online"
-    },
-    "events_eve": {
-      "enabled": false,
-      "category": "eve_online"
-    },
-    "fit_advisor": {
-      "enabled": false,
+    "eve_online": {
+      "enabled": true,
       "category": "eve_online"
     },
     "autorole": {
       "enabled": true,
       "category": "comunidad"
+    },
+    "lunagg": {
+      "enabled": true,
+      "category": "entretenimiento"
+    },
+    "donate": {
+      "enabled": true,
+      "category": "utilidades"
     }
   }
 }
