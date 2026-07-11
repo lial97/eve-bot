@@ -10,8 +10,9 @@ from discord.ext import commands, tasks
 
 from database import (
     get_or_create_guild_config, update_guild_config,
-    add_to_watchlist, remove_from_watchlist, get_watchlist
+    add_to_watchlist, remove_from_watchlist, get_watchlist, is_module_enabled
 )
+from utils.checks import check_module_enabled
 from services.logging_service import LoggingService
 from utils.eve_api import ZKILL_R2Z2_BASE, get_esi_name, DEFAULT_HEADERS
 from utils.helpers import format_isk
@@ -29,6 +30,9 @@ class Zkill(commands.Cog):
         self.bot = bot
         self.processed_kills = set()  # Cache simple de IDs procesados en esta sesión
         self.killstream_task = None
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_module_enabled(interaction, "eve_online")
 
     async def cog_load(self):
         """
@@ -200,6 +204,9 @@ class Zkill(commands.Cog):
                 guilds_to_notify[item.guild_id].append(is_loss)
 
         for guild_id, matches in guilds_to_notify.items():
+            if not is_module_enabled(guild_id, "eve_online"):
+                continue
+
             guild = self.bot.get_guild(guild_id)
             if not guild:
                 continue

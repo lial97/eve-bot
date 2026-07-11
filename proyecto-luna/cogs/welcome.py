@@ -2,7 +2,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from database import get_or_create_guild_config, update_guild_config
+from database import get_or_create_guild_config, update_guild_config, is_module_enabled
+from utils.checks import check_module_enabled
 from services.logging_service import LoggingService
 
 DEFAULT_WELCOME_MESSAGE = (
@@ -24,6 +25,9 @@ class Welcome(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_module_enabled(interaction, "welcome")
+
     def format_welcome_message(self, message: str, member: discord.Member) -> str:
         """Reemplaza las variables dinámicas en el mensaje de bienvenida."""
         variables = {
@@ -43,6 +47,9 @@ class Welcome(commands.Cog):
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
         """Se dispara cuando un nuevo miembro entra al servidor."""
+        if not is_module_enabled(member.guild.id, "welcome"):
+            return
+
         config = get_or_create_guild_config(member.guild.id)
 
         # 1. Comprobar si el sistema está habilitado

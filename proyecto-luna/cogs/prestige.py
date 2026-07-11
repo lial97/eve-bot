@@ -5,7 +5,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from database import Prestige, SessionLocal, get_or_create_guild_config, update_guild_config
+from database import Prestige, SessionLocal, get_or_create_guild_config, update_guild_config, is_module_enabled, toggle_guild_module
+from utils.checks import check_module_enabled
 from services.prestige_service import PrestigeService
 from services.logging_service import LoggingService
 
@@ -28,19 +29,22 @@ class PrestigeCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_module_enabled(interaction, "prestige")
+
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         """
         Otorga +0.1 puntos de prestigio por cada mensaje, respetando el intervalo mínimo.
-        El cooldown de 1 minuto evita que los usuarios hagan farming enviando mensajes
-        vacíos o repetidos para acumular puntos rápidamente.
-        Ignoramos bots y mensajes fuera de servidores (DMs).
+        ...
         """
         if message.author.bot or not message.guild:
             return
 
-        # Interruptor por servidor: si el admin no ha activado /prestige enable
-        # en ESTE servidor, no se otorgan puntos aquí.
+        # Interruptor por servidor
+        if not is_module_enabled(message.guild.id, "prestige"):
+            return
+
         config = get_or_create_guild_config(message.guild.id)
         if not config.prestige_enabled:
             return
@@ -159,6 +163,7 @@ class PrestigeCog(commands.Cog):
     @prestige_group.command(name="enable", description="Activa el sistema de prestigio en este servidor")
     @app_commands.default_permissions(administrator=True)
     async def enable(self, interaction: discord.Interaction):
+        toggle_guild_module(interaction.guild.id, "prestige", True)
         update_guild_config(interaction.guild.id, prestige_enabled=1)
         await LoggingService.log_action(
             self.bot, interaction.guild,
@@ -172,6 +177,7 @@ class PrestigeCog(commands.Cog):
     @prestige_group.command(name="disable", description="Desactiva el sistema de prestigio en este servidor")
     @app_commands.default_permissions(administrator=True)
     async def disable(self, interaction: discord.Interaction):
+        toggle_guild_module(interaction.guild.id, "prestige", False)
         update_guild_config(interaction.guild.id, prestige_enabled=0)
         await LoggingService.log_action(
             self.bot, interaction.guild,
@@ -186,7 +192,13 @@ class PrestigeCog(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     async def status(self, interaction: discord.Interaction):
         config = get_or_create_guild_config(interaction.guild.id)
-        estado = "Activado ✅" if config.prestige_enabled else "Desactivado ❌"
+        module_enabled = is_module_enabled(interaction.guild.id, "prestige")
+        
+        if not module_enabled:
+            estado = "Módulo Desactivado ❌"
+        else:
+            estado = "Activado ✅" if config.prestige_enabled else "Desactivado (Interno) ❌"
+            
         await interaction.response.send_message(f"Sistema de prestigio en este servidor: **{estado}**", ephemeral=True)
 
 

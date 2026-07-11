@@ -10,6 +10,7 @@ from discord.ext import commands
 from yt_dlp import YoutubeDL
 
 from services.logging_service import LoggingService
+from utils.checks import check_module_enabled
 
 # Carpeta temporal donde se descarga el audio antes de reproducirlo.
 # Se usa un archivo por canción (nombre único con uuid) para evitar choques
@@ -70,6 +71,9 @@ class Music(commands.Cog):
         self.queues = {}
         # Tareas de desconexión automática: {guild_id: asyncio.Task}
         self.disconnect_tasks = {}
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_module_enabled(interaction, "music")
 
     def _get_queue(self, guild_id: int) -> list:
         # setdefault crea la lista si el servidor no tiene cola todavía,

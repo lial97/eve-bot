@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from typing import Any
 
 import discord
@@ -26,7 +27,9 @@ from database import (
     add_to_automod_list,
     get_automod_list,
     get_or_create_guild_config,
+    is_module_enabled,
     remove_from_automod_list,
+    toggle_guild_module,
     update_guild_config,
 )
 from services.logging_service import LoggingService
@@ -163,6 +166,7 @@ class Admin(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
+        self.modules_path = Path(__file__).parent.parent / "modules.json"
 
     def _load_modules(self) -> dict[str, Any]:
         """
@@ -171,14 +175,14 @@ class Admin(commands.Cog):
         El archivo debe tener la estructura: {"modules": {"nombre": {"enabled": true, ...}}}
         """
         try:
-            with open("modules.json", encoding="utf-8") as modules_file:
+            with open(self.modules_path, encoding="utf-8") as modules_file:
                 return json.load(modules_file).get("modules", {})
         except FileNotFoundError:
             return {}
 
     def _write_modules(self, modules: dict[str, Any]) -> None:
         """Sobreescribe modules.json con el estado actualizado. Siempre persiste todo el dict."""
-        with open("modules.json", "w", encoding="utf-8") as modules_file:
+        with open(self.modules_path, "w", encoding="utf-8") as modules_file:
             json.dump({"modules": modules}, modules_file, indent=2, ensure_ascii=False)
 
     def _normalize_module_name(self, module_name: str, modules: dict[str, Any]) -> str | None:
@@ -336,20 +340,30 @@ class Admin(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def modulos_slash(self, interaction: discord.Interaction):
-        """/modulos — lista todos los módulos y su estado (solo administradores)."""
+        """/modulos — lista todos los módulos y su estado para este servidor."""
         modules = self._load_modules()
+        guild_id = interaction.guild.id
         embed = discord.Embed(
             title="Estado de los módulos",
-            description="Usa `/togglemodulo` para activar/desactivar y `/recargar` para aplicar cambios sin reiniciar el bot.",
+            description="Usa `/togglemodulo` para activar/desactivar módulos para este servidor.",
             color=discord.Color.blurple(),
         )
         for module_name, module_data in modules.items():
-            enabled = module_data.get("enabled", False)
+            # Un módulo solo es 'Activo' si está habilitado globalmente Y en este servidor
+            globally_enabled = module_data.get("enabled", False)
+            guild_enabled = is_module_enabled(guild_id, module_name)
+            
             category = module_data.get("category", "sin categoría")
             help_text = MODULE_DESCRIPTIONS.get(module_name, "Sin descripción disponible")
+            
+            if not globally_enabled:
+                status = "🔘 Deshabilitado Globalmente"
+            else:
+                status = "✅ Activo" if guild_enabled else "❌ Inactivo"
+                
             embed.add_field(
                 name=module_name,
-                value=f"{'✅ Activo' if enabled else '❌ Inactivo'} — *{category}*\n{help_text}",
+                value=f"{status} — *{category}*\n{help_text}",
                 inline=False,
             )
         await interaction.response.send_message(embed=embed, ephemeral=True)
@@ -459,20 +473,21 @@ class Admin(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def togglemodulo_slash(self, interaction: discord.Interaction, module_name: str):
-        """/togglemodulo [módulo] — invierte el estado en modules.json. Requiere reinicio para aplicar."""
+        """/togglemodulo [módulo] — invierte el estado del módulo para este servidor."""
         modules = self._load_modules()
         normalized = self._normalize_module_name(module_name, modules)
         if normalized is None:
-            await interaction.response.send_message(f"No existe el módulo `{module_name}` en modules.json.",
+            await interaction.response.send_message(f"No existe el módulo `{module_name}`.",
                                                     ephemeral=True)
             return
 
-        modules[normalized]["enabled"] = not modules[normalized].get("enabled", False)
-        self._write_modules(modules)
-        estado = "activado" if modules[normalized]["enabled"] else "desactivado"
+        current_state = is_module_enabled(interaction.guild.id, normalized)
+        new_state = not current_state
+        toggle_guild_module(interaction.guild.id, normalized, new_state)
+        
+        estado = "activado" if new_state else "desactivado"
         await interaction.response.send_message(
-            f"Módulo `{normalized}` {estado}. Usa `/recargar {normalized}` para aplicarlo sin reiniciar "
-            f"el bot (o reinícialo manualmente).",
+            f"Módulo `{normalized}` {estado} para este servidor.",
             ephemeral=True,
         )
 
@@ -496,7 +511,8 @@ class Admin(commands.Cog):
     @app_commands.checks.has_permissions(administrator=True)
     async def config_show(self, interaction: discord.Interaction):
         """/config show — muestra todos los canales y roles configurados para este servidor."""
-        config = get_or_create_guild_config(interaction.guild.id)
+        guild_id = interaction.guild.id
+        config = get_or_create_guild_config(guild_id)
         modules = self._load_modules()
 
         embed = discord.Embed(
@@ -514,17 +530,21 @@ class Admin(commands.Cog):
         def fmt_bool(val):
             return "✅ Sí" if val else "❌ No"
 
+        # Helper para saber si un módulo está realmente operativo en este guild
+        def is_active(name):
+            return modules.get(name, {}).get("enabled") and is_module_enabled(guild_id, name)
+
         # Canales base (siempre se muestran)
         embed.add_field(name="Canal de logs de config", value=fmt_ch(config.config_logs_channel), inline=True)
         embed.add_field(name="Canal de logs de admin", value=fmt_ch(config.admin_logs_channel), inline=True)
 
         # Módulo de Bienvenida
-        if modules.get("welcome", {}).get("enabled"):
+        if is_active("welcome"):
             embed.add_field(name="Canal de bienvenida", value=fmt_ch(config.welcome_channel), inline=True)
             embed.add_field(name="Bienvenida Activa", value=fmt_bool(config.welcome_enabled), inline=True)
 
         # Módulo de Moderación
-        if modules.get("moderation", {}).get("enabled"):
+        if is_active("moderation"):
             embed.add_field(name="Canal de moderación", value=fmt_ch(config.mod_logs_channel), inline=True)
             embed.add_field(name="Canal de verificación", value=fmt_ch(config.verification_channel), inline=True)
             embed.add_field(name="AutoMod Activo", value=fmt_bool(config.automod_enabled), inline=True)
@@ -534,7 +554,7 @@ class Admin(commands.Cog):
             embed.add_field(name="Timeout AutoMod", value=f"{config.automod_timeout_duration} min", inline=True)
 
         # Módulo EVE Online
-        if modules.get("eve_online", {}).get("enabled"):
+        if is_active("eve_online"):
             embed.add_field(name="Canal de killmails", value=fmt_ch(config.killmails_channel), inline=True)
             embed.add_field(name="Canal de anuncios", value=fmt_ch(config.announcements_channel), inline=True)
             embed.add_field(name="zKill Valor Mín.", value=format_isk(config.zkill_min_value), inline=True)
@@ -543,25 +563,32 @@ class Admin(commands.Cog):
                             inline=True)
 
         # Roles (se muestran si los módulos correspondientes están activos)
-        if modules.get("moderation", {}).get("enabled"):
+        if is_active("moderation"):
             embed.add_field(name="Rol verificado", value=fmt_role(config.role_verified), inline=True)
             embed.add_field(name="Rol no verificado", value=fmt_role(config.role_not_verified), inline=True)
             embed.add_field(name="Rol cuenta nueva", value=fmt_role(config.role_new_account), inline=True)
 
-        if modules.get("roles", {}).get("enabled"):
+        if is_active("roles"):
             embed.add_field(name="Rol inactivo", value=fmt_role(config.role_inactive), inline=True)
 
-        if modules.get("autorole", {}).get("enabled"):
+        if is_active("autorole"):
             embed.add_field(name="Rol auto-asignado", value=fmt_role(config.role_auto_assign), inline=True)
 
         # Módulo de Prestigio
-        if modules.get("prestige", {}).get("enabled"):
+        if is_active("prestige"):
             embed.add_field(name="Prestigio Activo", value=fmt_bool(config.prestige_enabled), inline=True)
 
         # Módulos del Bot (siempre se muestran la lista completa ✅/❌)
         module_list = []
         for name, info in modules.items():
-            status = "✅" if info.get("enabled") else "❌"
+            globally_enabled = info.get("enabled")
+            guild_enabled = is_module_enabled(guild_id, name)
+            
+            if not globally_enabled:
+                status = "🔘"
+            else:
+                status = "✅" if guild_enabled else "❌"
+            
             module_list.append(f"{status} **{name}**")
 
         embed.add_field(name="Módulos del Bot", value="\n".join(module_list) or "Ninguno", inline=False)
@@ -655,7 +682,7 @@ class Admin(commands.Cog):
         app_commands.Choice(name="Desactivar", value="disable"),
     ])
     async def config_module(self, interaction: discord.Interaction, module_name: str, action: app_commands.Choice[str]):
-        """/config module [nombre] [enable|disable] — activa o desactiva un módulo en modules.json."""
+        """/config module [nombre] [enable|disable] — activa o desactiva un módulo para este servidor."""
         modules = self._load_modules()
         normalized = self._normalize_module_name(module_name, modules)
         if normalized is None:
@@ -663,10 +690,10 @@ class Admin(commands.Cog):
             return
 
         desired_state = action.value == "enable"
-        modules[normalized]["enabled"] = desired_state
-        self._write_modules(modules)
+        toggle_guild_module(interaction.guild.id, normalized, desired_state)
+        
         await interaction.response.send_message(
-            f"Módulo **{normalized}** {'activado' if desired_state else 'desactivado'}. Reinicia el bot para aplicar el cambio.",
+            f"Módulo **{normalized}** {'activado' if desired_state else 'desactivado'} para este servidor.",
             ephemeral=True)
 
     @config.command(name="automod_setup")

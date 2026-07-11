@@ -1,5 +1,6 @@
 import discord
 import logging
+from database import is_module_enabled
 from repositories.guild_settings_repository import GuildSettingsRepository
 from services.logging_service import LoggingService
 
@@ -70,6 +71,9 @@ class AutoRoleService:
         Called on member join event.
         """
         guild = member.guild
+        if not is_module_enabled(guild.id, "autorole"):
+            return
+
         config = GuildSettingsRepository.get_config(guild.id)
         
         if not config or not config.role_auto_assign:

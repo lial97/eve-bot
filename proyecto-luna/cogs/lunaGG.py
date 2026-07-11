@@ -1,10 +1,12 @@
 import logging
-import json
 from pathlib import Path
 
 import discord
 from discord import app_commands
 from discord.ext import commands
+
+from database import toggle_guild_module
+from utils.checks import check_module_enabled
 
 from utils.riot_api import get_lol_profile, get_tft_profile, RiotAPIError, REGION_CHOICES
 from utils.pubg_api import get_pubg_profile, PUBGAPIError, SHARD_CHOICES
@@ -18,23 +20,13 @@ class LunaGG(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        self.modules_path = Path(__file__).parent.parent / "modules.json"
 
-    def _update_module_status(self, status: bool):
-        """Actualiza el estado del módulo en modules.json."""
-        try:
-            with open(self.modules_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            
-            if "modules" in data and "lunagg" in data["modules"]:
-                data["modules"]["lunagg"]["enabled"] = status
-                
-                with open(self.modules_path, "w", encoding="utf-8") as f:
-                    json.dump(data, f, indent=2)
-                return True
-        except Exception as e:
-            logger.error(f"Error actualizando status de lunagg: {e}")
-        return False
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        # Los comandos del grupo lunagg_admin (enable/disable) deben permitirse siempre 
+        # para que el admin pueda activar el módulo si está desactivado.
+        if interaction.command.root_parent and interaction.command.root_parent.name == "lunagg":
+            return True
+        return await check_module_enabled(interaction, "lunagg")
 
     # --- Comandos Públicos ---
 
@@ -180,19 +172,15 @@ class LunaGG(commands.Cog):
 
     lunagg_admin = app_commands.Group(name="lunagg", description="Administración del módulo LunaGG", default_permissions=discord.Permissions(administrator=True))
 
-    @lunagg_admin.command(name="enable", description="Activa el módulo LunaGG")
+    @lunagg_admin.command(name="enable", description="Activa el módulo LunaGG para este servidor")
     async def enable_lunagg(self, interaction: discord.Interaction):
-        if self._update_module_status(True):
-            await interaction.response.send_message("✅ Módulo **LunaGG** activado. Reinicia el bot o usa `/recargar lunagg` para aplicar.", ephemeral=True)
-        else:
-            await interaction.response.send_message("❌ Error al intentar activar el módulo LunaGG en `modules.json`.", ephemeral=True)
+        toggle_guild_module(interaction.guild.id, "lunagg", True)
+        await interaction.response.send_message("✅ Módulo **LunaGG** activado para este servidor.", ephemeral=True)
 
-    @lunagg_admin.command(name="disable", description="Desactiva el módulo LunaGG")
+    @lunagg_admin.command(name="disable", description="Desactiva el módulo LunaGG para este servidor")
     async def disable_lunagg(self, interaction: discord.Interaction):
-        if self._update_module_status(False):
-            await interaction.response.send_message("✅ Módulo **LunaGG** desactivado. Reinicia el bot para aplicar.", ephemeral=True)
-        else:
-            await interaction.response.send_message("❌ Error al intentar desactivar el módulo LunaGG en `modules.json`.", ephemeral=True)
+        toggle_guild_module(interaction.guild.id, "lunagg", False)
+        await interaction.response.send_message("✅ Módulo **LunaGG** desactivado para este servidor.", ephemeral=True)
 
 async def setup(bot):
     await bot.add_cog(LunaGG(bot))

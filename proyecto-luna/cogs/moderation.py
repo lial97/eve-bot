@@ -8,7 +8,8 @@ from discord import app_commands
 from discord.ext import commands
 
 from config import NEW_ACCOUNT_DAYS
-from database import get_or_create_guild_config, add_warning, get_user_warnings, add_to_automod_list
+from database import get_or_create_guild_config, add_warning, get_user_warnings, add_to_automod_list, is_module_enabled
+from utils.checks import check_module_enabled
 from services.automod_service import AutoModService
 from services.logging_service import LoggingService
 from services.prestige_service import PrestigeService
@@ -28,6 +29,9 @@ class Moderation(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_module_enabled(interaction, "moderation")
 
     def _has_verified_role(self, member: discord.Member, config) -> bool:
         # Si no hay rol de verificado configurado, tratamos a todos como verificados
@@ -51,17 +55,15 @@ class Moderation(commands.Cog):
     async def on_member_join(self, member: discord.Member):
         """
         Se ejecuta cuando un nuevo miembro se une al servidor.
-        1. Asigna el rol auto-asignado si existe (vía AutoRoleService).
-        2. Aplica restricciones de cuenta nueva si aplica.
-        3. Registra la entrada en los logs.
+        1. Aplica restricciones de cuenta nueva si aplica.
+        2. Registra la entrada en los logs.
         """
+        if not is_module_enabled(member.guild.id, "moderation"):
+            return
+
         config = get_or_create_guild_config(member.guild.id)
         
-        # 1. Rol auto-asignado
-        from services.autorole_service import AutoRoleService
-        await AutoRoleService.assign_role_to_member(member, self.bot)
-
-        # 2. Restricción por cuenta nueva
+        # 1. Restricción por cuenta nueva
         account_age = datetime.utcnow() - member.created_at.replace(tzinfo=None)
         is_new = account_age < timedelta(days=NEW_ACCOUNT_DAYS)
         
@@ -76,7 +78,7 @@ class Moderation(commands.Cog):
                 else:
                     logging.warning(f"No se pudo asignar el rol de cuenta nueva {role_new.name} en {member.guild.name} por jerarquía.")
 
-        # 3. Logs de entrada
+        # 2. Logs de entrada
         embed = discord.Embed(
             title="Miembro unido",
             description=f"{member.mention} se ha unido al servidor.",
@@ -94,6 +96,9 @@ class Moderation(commands.Cog):
     @commands.Cog.listener()
     async def on_member_remove(self, member: discord.Member):
         """Registra cuando un miembro sale del servidor."""
+        if not is_module_enabled(member.guild.id, "moderation"):
+            return
+
         embed = discord.Embed(
             title="Miembro salido",
             description=f"{member.mention} ha dejado el servidor.",
@@ -107,6 +112,9 @@ class Moderation(commands.Cog):
     async def on_message_delete(self, message: discord.Message):
         """Registra mensajes eliminados."""
         if message.author.bot or not message.guild:
+            return
+
+        if not is_module_enabled(message.guild.id, "moderation"):
             return
 
         embed = discord.Embed(
@@ -124,6 +132,9 @@ class Moderation(commands.Cog):
     async def on_message_edit(self, before: discord.Message, after: discord.Message):
         """Registra ediciones de mensajes."""
         if before.author.bot or not before.guild or before.content == after.content:
+            return
+
+        if not is_module_enabled(before.guild.id, "moderation"):
             return
 
         embed = discord.Embed(
@@ -145,6 +156,9 @@ class Moderation(commands.Cog):
           2. AutoModeración por puntuación (Spam, Phishing, Scam).
         """
         if message.author.bot or not message.guild:
+            return
+
+        if not is_module_enabled(message.guild.id, "moderation"):
             return
 
         config = get_or_create_guild_config(message.guild.id)

@@ -6,7 +6,7 @@ import aiohttp
 import discord
 from discord.ext import commands, tasks
 
-from database import get_or_create_guild_config
+from database import get_or_create_guild_config, is_module_enabled
 
 # Dos URLs alternativas del RSS oficial de EVE Online.
 # Si la primera falla (HTTP != 200 o error de red), fetch_feed retorna [] y se intenta la siguiente.
@@ -72,6 +72,9 @@ class EventsEve(commands.Cog):
             return
 
         for guild in self.bot.guilds:
+            if not is_module_enabled(guild.id, "eve_online"):
+                continue
+
             config = get_or_create_guild_config(guild.id)
             # El canal de anuncios se configura por servidor en GuildConfig.announcements_channel
             if config.announcements_channel is None:

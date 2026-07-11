@@ -5,7 +5,8 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from config import INACTIVITY_DAYS
-from database import MemberActivity, get_or_create_guild_config, SessionLocal
+from database import MemberActivity, get_or_create_guild_config, SessionLocal, is_module_enabled
+from utils.checks import check_module_enabled
 from services.logging_service import LoggingService
 
 
@@ -24,6 +25,9 @@ class Roles(commands.Cog):
         # ya se encarga de esperar a que el bot esté listo antes de la primera ejecución.
         self.check_inactivity.start()
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_module_enabled(interaction, "roles")
+
     def cog_unload(self):
         # Cancelamos el loop al descargar el cog para no dejar tareas huérfanas en memoria
         self.check_inactivity.cancel()
@@ -32,12 +36,12 @@ class Roles(commands.Cog):
     async def on_message(self, message: discord.Message):
         """
         Actualiza la fecha de última actividad del miembro en cada mensaje.
-        Si el miembro no tiene registro en la DB todavía, crea uno nuevo.
-        Ignoramos bots y mensajes de DMs (solo registramos actividad en servidores).
-        Si el miembro tenía el rol de Inactivo puesto, se lo quitamos al instante
-        (antes esto solo pasaba en el ciclo de 24h de check_inactivity).
+        ...
         """
         if message.author.bot or not message.guild:
+            return
+
+        if not is_module_enabled(message.guild.id, "roles"):
             return
 
         with SessionLocal() as session:
@@ -84,16 +88,15 @@ class Roles(commands.Cog):
     async def check_inactivity(self):
         """
         Tarea que corre cada 24 horas y sincroniza el rol Inactivo en todos los servidores.
-        Hace dos pasadas por servidor:
-          1. Asigna el rol a miembros cuyo last_active sea anterior al umbral.
-          2. Quita el rol a miembros que ya estaban marcados pero volvieron a estar activos.
-        discord.Forbidden se silencia intencionalmente: si el bot no puede tocar un rol
-        (ej. rol más alto que el bot) simplemente lo omite sin romper el loop.
+        ...
         """
         # Fecha límite: cualquier last_active anterior a esto = inactivo
         threshold = datetime.utcnow() - timedelta(days=INACTIVITY_DAYS)
 
         for guild in self.bot.guilds:
+            if not is_module_enabled(guild.id, "roles"):
+                continue
+
             config = get_or_create_guild_config(guild.id)
             if config.role_inactive is None:
                 continue

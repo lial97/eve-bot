@@ -127,6 +127,21 @@ class GuildConfig(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow) # Última actualización
 
 
+class GuildModule(Base):
+    """
+    Tabla: guild_modules
+    Estado de activación de cada módulo por servidor.
+    Permite que un módulo esté cargado globalmente (en modules.json)
+    pero desactivado para un servidor específico.
+    """
+    __tablename__ = "guild_modules"
+
+    id = Column(Integer, primary_key=True)
+    guild_id = Column(BigInteger, nullable=False)
+    module_name = Column(String(50), nullable=False)
+    enabled = Column(Integer, default=1)  # 1 para activado, 0 para desactivado
+
+
 class Warning(Base):
     """
     Tabla: warnings
@@ -317,6 +332,33 @@ def get_automod_list(guild_id: int, list_type: str) -> list[str]:
     with SessionLocal() as session:
         items = session.query(AutoModList).filter_by(guild_id=guild_id, list_type=list_type).all()
         return [i.item for i in items]
+
+
+def is_module_enabled(guild_id: int, module_name: str) -> bool:
+    """
+    Verifica si un módulo está activado para un servidor específico.
+    Si no hay registro en la DB, se asume activado por defecto (1).
+    """
+    with SessionLocal() as session:
+        # Normalizar nombre del módulo a minúsculas para evitar discrepancias
+        module_name = module_name.lower().strip()
+        entry = session.query(GuildModule).filter_by(guild_id=guild_id, module_name=module_name).first()
+        if entry is None:
+            return True
+        return entry.enabled == 1
+
+
+def toggle_guild_module(guild_id: int, module_name: str, enabled: bool) -> None:
+    """Activa o desactiva un módulo para un servidor específico."""
+    with SessionLocal() as session:
+        module_name = module_name.lower().strip()
+        entry = session.query(GuildModule).filter_by(guild_id=guild_id, module_name=module_name).first()
+        if entry is None:
+            entry = GuildModule(guild_id=guild_id, module_name=module_name, enabled=1 if enabled else 0)
+            session.add(entry)
+        else:
+            entry.enabled = 1 if enabled else 0
+        session.commit()
 
 
 def init_db() -> None:

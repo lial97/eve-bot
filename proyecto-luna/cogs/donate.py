@@ -2,6 +2,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 from config import PAYPAL_DONATE_URL
+from utils.checks import check_module_enabled
 
 class Donate(commands.Cog):
     """
@@ -15,6 +16,9 @@ class Donate(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_module_enabled(interaction, "donate")
 
     @app_commands.command(name="donate", description="Muestra el link para apoyar a Luna Bot con una donación")
     async def donate(self, interaction: discord.Interaction):
