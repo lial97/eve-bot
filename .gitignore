@@ -1,8 +1,23 @@
 .env
 venv/
+.venv/
 __pycache__/
 *.pyc
 *.db
 *.sqlite
 .DS_Store
 
+# Archivos descargados por el módulo de música (yt-dlp) — nunca deben ir a git
+*.webm
+*.mp3
+*.m4a
+*.mp4
+*.ogg
+*.opus
+*.wav
+downloads/
+music_cache/
+
+# Sensibles / logs locales
+cookies.txt
+errores.txt

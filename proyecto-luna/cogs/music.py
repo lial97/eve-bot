@@ -1,4 +1,7 @@
 import asyncio
+import os
+import tempfile
+import uuid
 from functools import partial
 
 import discord
@@ -8,28 +11,53 @@ from yt_dlp import YoutubeDL
 
 from services.logging_service import LoggingService
 
-# Opciones para yt_dlp: solo audio, sin descargar el archivo (streaming directo).
+# Carpeta temporal donde se descarga el audio antes de reproducirlo.
+# Se usa un archivo por canción (nombre único con uuid) para evitar choques
+# entre canciones de distintos servidores reproduciéndose al mismo tiempo.
+MUSIC_CACHE_DIR = os.path.join(tempfile.gettempdir(), "lunabot_music")
+os.makedirs(MUSIC_CACHE_DIR, exist_ok=True)
+
+# Opciones base para yt_dlp.
 # noplaylist=True evita que un link de playlist de YouTube encole todo el álbum.
+#
+# IMPORTANTE — por qué se descarga a archivo en vez de streamear la URL directa:
+# Las URLs de audio que YouTube entrega (googlevideo.com) están cada vez más
+# atadas a la sesión que resolvió su challenge de JavaScript (yt-dlp + deno).
+# Si le pasamos esa URL directo a FFmpeg, YouTube devuelve 403 aunque copiemos
+# los headers, porque la petición no viene de la misma "sesión". La solución
+# confiable es dejar que yt-dlp descargue el archivo (con sus cookies, headers
+# y reintentos) y que FFmpeg reproduzca ese archivo ya en disco.
 YTDL_OPTIONS = {
     "format": "bestaudio/best",
     "quiet": True,
     "no_warnings": True,
     "default_search": "auto",   # Permite buscar por nombre además de por URL
     "noplaylist": True,
+    # Cookies de una cuenta de YouTube dedicada — necesarias porque el servidor
+    # corre en una IP de datacenter (Oracle Cloud) y YouTube bloquea esas IPs
+    # con "Sign in to confirm you're not a bot" si no hay sesión.
+    "cookiefile": "/home/ubuntu/luna-bot/eve-bot/proyecto-luna/cookies.txt",
+    # Permite a yt-dlp descargar el script que resuelve el challenge de JS de
+    # YouTube (requiere el runtime de JS "deno" instalado en el sistema).
+    "remote_components": ["ejs:github"],
+    # Ruta explícita al binario de deno — evita depender de que el PATH de la
+    # sesión/proceso que corre el bot tenga a ~/.deno/bin agregado.
+    "js_runtimes": {"deno": {"path": "/home/ubuntu/.deno/bin/deno"}},
 }
 
-# Opciones para FFmpeg:
-# -reconnect* → reconecta automáticamente si el stream de YouTube se corta.
+# Opciones para FFmpeg al reproducir un archivo YA DESCARGADO en disco.
 # -vn → ignora el video (solo procesa audio), reduce CPU.
 FFMPEG_OPTIONS = {
-    "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
+    "before_options": "",
     "options": "-vn",
 }
 
 
 class Music(commands.Cog):
     """
-    Cog de música — reproduce audio de YouTube en canales de voz usando yt_dlp + FFmpeg.
+    Cog de música — descarga audio de YouTube con yt_dlp y lo reproduce en
+    canales de voz con FFmpeg a partir del archivo ya descargado en disco
+    (no se streamea la URL directa de YouTube; ver nota en YTDL_OPTIONS).
     Cola de reproducción en memoria (self.queues), una por servidor.
     Requiere: pip install yt-dlp discord.py[voice] y FFmpeg instalado en el sistema.
     Comandos: /join, /leave, /play, /skip, /stop (pausa), /resume, /playlist
@@ -37,33 +65,61 @@ class Music(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        # Colas en memoria: {guild_id: [{"title": ..., "url": ..., "webpage_url": ...}]}
+        # Colas en memoria: {guild_id: [{"title": ..., "file_path": ..., "webpage_url": ...}]}
         # Se borran al reiniciar el bot o al usar !leave / !stop.
         self.queues = {}
         # Tareas de desconexión automática: {guild_id: asyncio.Task}
         self.disconnect_tasks = {}
-        self.ytdl = YoutubeDL(YTDL_OPTIONS)
 
     def _get_queue(self, guild_id: int) -> list:
         # setdefault crea la lista si el servidor no tiene cola todavía,
         # evitando un KeyError en la primera llamada.
         return self.queues.setdefault(guild_id, [])
 
-    async def _extract_info(self, search: str) -> dict | None:
+    async def _download_audio(self, search: str) -> dict | None:
         """
-        Obtiene la info del audio (URL de stream, título) sin descargar el archivo.
-        yt_dlp.extract_info es bloqueante (I/O síncrono), por eso se ejecuta en
-        run_in_executor para no bloquear el event loop de asyncio mientras busca.
+        Busca y DESCARGA el audio a un archivo temporal único.
+        Es bloqueante (I/O + red), por eso se ejecuta en run_in_executor para
+        no congelar el event loop de asyncio mientras descarga.
         Si el resultado tiene 'entries', es una playlist — tomamos solo el primer item.
         """
         loop = self.bot.loop
-        partial_func = partial(self.ytdl.extract_info, search, download=False)
-        data = await loop.run_in_executor(None, partial_func)
-        if data is None:
+        unique_id = uuid.uuid4().hex
+        download_opts = {
+            **YTDL_OPTIONS,
+            "outtmpl": os.path.join(MUSIC_CACHE_DIR, f"{unique_id}.%(ext)s"),
+        }
+
+        def _run():
+            with YoutubeDL(download_opts) as ydl:
+                info = ydl.extract_info(search, download=True)
+                if info and "entries" in info:
+                    info = info["entries"][0]
+                return info
+
+        info = await loop.run_in_executor(None, _run)
+        if info is None:
             return None
-        if "entries" in data:
-            return data["entries"][0]
-        return data
+
+        downloads = info.get("requested_downloads") or []
+        if not downloads or "filepath" not in downloads[0]:
+            return None
+
+        return {
+            "title": info.get("title", "Canción sin título"),
+            "webpage_url": info.get("webpage_url"),
+            "file_path": downloads[0]["filepath"],
+        }
+
+    @staticmethod
+    def _cleanup_file(file_path: str | None):
+        """Borra el archivo de audio temporal tras terminar de reproducirlo."""
+        if not file_path:
+            return
+        try:
+            os.remove(file_path)
+        except OSError:
+            pass
 
     async def _start_playback(self, interaction: discord.Interaction):
         """
@@ -85,11 +141,12 @@ class Music(commands.Cog):
 
         text_channel = interaction.channel
         song = queue.pop(0)
-        source = discord.FFmpegPCMAudio(song["url"], **FFMPEG_OPTIONS)
+        source = discord.FFmpegPCMAudio(song["file_path"], **FFMPEG_OPTIONS)
 
         def after_play(error):
             if error and text_channel is not None:
                 self.bot.loop.create_task(text_channel.send(f"Error al reproducir la canción: {error}"))
+            self._cleanup_file(song.get("file_path"))
             self.bot.loop.create_task(self._play_next(interaction))
 
         voice_client.play(source, after=after_play)
@@ -104,6 +161,7 @@ class Music(commands.Cog):
             interaction.user,
             fields={"URL": song.get("webpage_url", "N/A")}
         )
+
     async def _play_next(self, interaction: discord.Interaction):
         """
         Avanza al siguiente item en la cola al terminar la canción actual.
@@ -118,7 +176,7 @@ class Music(commands.Cog):
             # Si la cola está vacía, iniciamos el temporizador de desconexión
             self.bot.loop.create_task(self._schedule_disconnect(interaction))
             return
-        
+
         # Si hay canciones, nos aseguramos de que no haya una tarea de desconexión pendiente
         self._cancel_disconnect_task(interaction.guild.id)
         voice_client = interaction.guild.voice_client
@@ -127,11 +185,12 @@ class Music(commands.Cog):
 
         text_channel = interaction.channel
         song = queue.pop(0)
-        source = discord.FFmpegPCMAudio(song["url"], **FFMPEG_OPTIONS)
+        source = discord.FFmpegPCMAudio(song["file_path"], **FFMPEG_OPTIONS)
 
         def after_play(error):
             if error and text_channel is not None:
                 self.bot.loop.create_task(text_channel.send(f"Error al reproducir la canción: {error}"))
+            self._cleanup_file(song.get("file_path"))
             self.bot.loop.create_task(self._play_next(interaction))
 
         voice_client.play(source, after=after_play)
@@ -150,10 +209,10 @@ class Music(commands.Cog):
     async def _schedule_disconnect(self, interaction: discord.Interaction):
         """Programa la desconexión automática tras 5 minutos de inactividad."""
         guild_id = interaction.guild.id
-        
+
         # Cancelar cualquier tarea previa por si acaso
         self._cancel_disconnect_task(guild_id)
-        
+
         # Crear la nueva tarea
         task = self.bot.loop.create_task(self._disconnect_after_delay(interaction, 300))
         self.disconnect_tasks[guild_id] = task
@@ -173,10 +232,10 @@ class Music(commands.Cog):
                 await voice_client.disconnect()
                 self.queues.pop(interaction.guild.id, None)
                 self.disconnect_tasks.pop(interaction.guild.id, None)
-                
+
                 if interaction.channel:
                     await interaction.channel.send("Me he desconectado automáticamente por inactividad (5 minutos sin canciones en cola).")
-                
+
                 await LoggingService.log_action(
                     self.bot, interaction.guild,
                     "Música: Auto-Desconexión",
@@ -243,6 +302,9 @@ class Music(commands.Cog):
 
         channel_name = interaction.guild.voice_client.channel.name
         await interaction.guild.voice_client.disconnect()
+        # Limpia los archivos de audio pendientes en la cola antes de vaciarla
+        for song in self._get_queue(interaction.guild.id):
+            self._cleanup_file(song.get("file_path"))
         self.queues.pop(interaction.guild.id, None)
         self._cancel_disconnect_task(interaction.guild.id)
         await LoggingService.log_action(
@@ -259,13 +321,15 @@ class Music(commands.Cog):
     async def play(self, interaction: discord.Interaction, *, search: str):
         """
         Slash command: /play [search]
-        Busca la canción en YouTube o URL y la encola.
+        Busca la canción en YouTube o URL, la DESCARGA a un archivo temporal
+        y la encola. La descarga ocurre aquí (no al momento de reproducir)
+        para que cualquier error de YouTube se reporte de inmediato.
         """
         if interaction.guild is None:
             await interaction.response.send_message("Este comando solo funciona en servidores.", ephemeral=True)
             return
 
-        # Diferimos la respuesta porque la búsqueda en YouTube puede tardar más de 3 segundos
+        # Diferimos la respuesta porque descargar el audio puede tardar más de 3 segundos
         await interaction.response.defer()
 
         voice_client = interaction.guild.voice_client
@@ -274,20 +338,11 @@ class Music(commands.Cog):
             if voice_client is None:
                 return
 
-        info = await self._extract_info(search)
-        if info is None:
-            await interaction.followup.send("No pude encontrar la canción solicitada.", ephemeral=True)
+        song = await self._download_audio(search)
+        if song is None:
+            await interaction.followup.send("No pude encontrar o descargar la canción solicitada.", ephemeral=True)
             return
 
-        if "url" not in info:
-            await interaction.followup.send("No se pudo obtener la URL de reproducción.", ephemeral=True)
-            return
-
-        song = {
-            "title": info.get("title", "Canción sin título"),
-            "url": info["url"],
-            "webpage_url": info.get("webpage_url"),
-        }
         queue = self._get_queue(interaction.guild.id)
         queue.append(song)
 
