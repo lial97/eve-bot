@@ -80,6 +80,14 @@ RIOT_API_KEY = os.getenv("RIOT_API_KEY")
 PUBG_API_KEY = os.getenv("PUBG_API_KEY")
 
 # ----------------------------------------------------------------
+#  DONACIONES
+# ----------------------------------------------------------------
+
+# Link de PayPal para donaciones.
+# Alternativa: PAYPAL_DONATE_URL = os.getenv("PAYPAL_DONATE_URL", "https://paypal.me/TU_LINK_AQUI")
+PAYPAL_DONATE_URL = os.getenv("PAYPAL_DONATE_URL", "https://paypal.me/TU_LINK_AQUI")
+
+# ----------------------------------------------------------------
 #  MÓDULOS (mapeo nombre → ruta del cog)
 # ----------------------------------------------------------------
 
@@ -97,4 +105,5 @@ MODULE_EXTENSIONS = {
     "eve_online": "cogs.eve_online",  # Módulo unificado de EVE Online
     "autorole":   "cogs.autorole",    # Asignación automática de roles a nuevos miembros
     "lunagg":     "cogs.lunaGG",      # Estadísticas de LoL, TFT y PUBG
+    "donate":     "cogs.donate",      # Comandos de donación
 }

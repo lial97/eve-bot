@@ -39,6 +39,10 @@
     "lunagg": {
       "enabled": true,
       "category": "entretenimiento"
+    },
+    "donate": {
+      "enabled": true,
+      "category": "utilidades"
     }
   }
 }
