@@ -273,7 +273,23 @@ class Music(commands.Cog):
             return None
 
         channel = author.voice.channel
-        return await channel.connect(self_deaf=True)
+        try:
+            return await channel.connect(self_deaf=True)
+        except asyncio.TimeoutError:
+            # A veces la conexión de voz falla por un bache momentáneo de red.
+            # Reintentamos una vez antes de darnos por vencidos.
+            try:
+                return await channel.connect(self_deaf=True)
+            except asyncio.TimeoutError:
+                msg = (
+                    "No pude conectarme al canal de voz (tardó demasiado en responder). "
+                    "Puede ser un problema momentáneo de conexión — intenta el comando de nuevo en un momento."
+                )
+                if interaction.response.is_done():
+                    await interaction.followup.send(msg, ephemeral=True)
+                else:
+                    await interaction.response.send_message(msg, ephemeral=True)
+                return None
 
     @app_commands.command(name="join", description="Conecta el bot al canal de voz del usuario")
     async def join(self, interaction: discord.Interaction):
