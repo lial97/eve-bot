@@ -554,6 +554,10 @@ class Admin(commands.Cog):
         if modules.get("autorole", {}).get("enabled"):
             embed.add_field(name="Rol auto-asignado", value=fmt_role(config.role_auto_assign), inline=True)
 
+        # Módulo de Prestigio
+        if modules.get("prestige", {}).get("enabled"):
+            embed.add_field(name="Prestigio Activo", value=fmt_bool(config.prestige_enabled), inline=True)
+
         # Módulos del Bot (siempre se muestran la lista completa ✅/❌)
         module_list = []
         for name, info in modules.items():

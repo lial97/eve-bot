@@ -119,6 +119,10 @@ class GuildConfig(Base):
     role_inactive = Column(BigInteger, nullable=True)           # Asignado tras +90 días sin actividad
     role_new_account = Column(BigInteger, nullable=True)        # Cuenta con menos de N días de antigüedad
     role_auto_assign = Column(BigInteger, nullable=True)        # Rol asignado automáticamente al entrar
+
+    # Sistema de prestigio
+    prestige_enabled = Column(Integer, default=0)               # 1 para activado, 0 para desactivado (por servidor)
+
     created_at = Column(DateTime, default=datetime.utcnow)      # Fecha de creación de la config
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow) # Última actualización
 
@@ -333,6 +337,7 @@ def init_db() -> None:
             ("guild_config", "zkill_show_losses", "INTEGER DEFAULT 1"),
             ("guild_config", "zkill_show_kills", "INTEGER DEFAULT 1"),
             ("guild_config", "role_auto_assign", "BIGINT"),
+            ("guild_config", "prestige_enabled", "INTEGER DEFAULT 0"),
             ("guild_config", "welcome_message", "TEXT"),
             ("guild_config", "welcome_enabled", "INTEGER DEFAULT 0"),
             ("guild_config", "created_at", "DATETIME"),

@@ -5,8 +5,9 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from database import Prestige, SessionLocal
+from database import Prestige, SessionLocal, get_or_create_guild_config, update_guild_config
 from services.prestige_service import PrestigeService
+from services.logging_service import LoggingService
 
 
 class PrestigeCog(commands.Cog):
@@ -36,6 +37,12 @@ class PrestigeCog(commands.Cog):
         Ignoramos bots y mensajes fuera de servidores (DMs).
         """
         if message.author.bot or not message.guild:
+            return
+
+        # Interruptor por servidor: si el admin no ha activado /prestige enable
+        # en ESTE servidor, no se otorgan puntos aquí.
+        config = get_or_create_guild_config(message.guild.id)
+        if not config.prestige_enabled:
             return
 
         PrestigeService.reward_message(
@@ -143,6 +150,44 @@ class PrestigeCog(commands.Cog):
             description.append(f"**{rank}.** {name} — {record.points:.2f}")
 
         await interaction.response.send_message("\n".join(description))
+
+    # ------------------------------------------------------------------
+    # Grupo /prestige — activar/desactivar el sistema PARA ESTE servidor.
+    # ------------------------------------------------------------------
+    prestige_group = app_commands.Group(name="prestige", description="Configuración del sistema de prestigio")
+
+    @prestige_group.command(name="enable", description="Activa el sistema de prestigio en este servidor")
+    @app_commands.default_permissions(administrator=True)
+    async def enable(self, interaction: discord.Interaction):
+        update_guild_config(interaction.guild.id, prestige_enabled=1)
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Configuración de Prestigio: Activado",
+            "El sistema de prestigio ha sido activado en este servidor.",
+            discord.Color.green(),
+            interaction.user
+        )
+        await interaction.response.send_message("✅ Sistema de prestigio activado en este servidor.", ephemeral=True)
+
+    @prestige_group.command(name="disable", description="Desactiva el sistema de prestigio en este servidor")
+    @app_commands.default_permissions(administrator=True)
+    async def disable(self, interaction: discord.Interaction):
+        update_guild_config(interaction.guild.id, prestige_enabled=0)
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Configuración de Prestigio: Desactivado",
+            "El sistema de prestigio ha sido desactivado en este servidor.",
+            discord.Color.red(),
+            interaction.user
+        )
+        await interaction.response.send_message("✅ Sistema de prestigio desactivado en este servidor.", ephemeral=True)
+
+    @prestige_group.command(name="status", description="Muestra si el sistema de prestigio está activo en este servidor")
+    @app_commands.default_permissions(administrator=True)
+    async def status(self, interaction: discord.Interaction):
+        config = get_or_create_guild_config(interaction.guild.id)
+        estado = "Activado ✅" if config.prestige_enabled else "Desactivado ❌"
+        await interaction.response.send_message(f"Sistema de prestigio en este servidor: **{estado}**", ephemeral=True)
 
 
 async def setup(bot):
