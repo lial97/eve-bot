@@ -5,8 +5,9 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from config import INACTIVITY_DAYS
-from database import MemberActivity, get_or_create_guild_config, SessionLocal
+from database import MemberActivity, get_or_create_guild_config, SessionLocal, is_module_enabled
 from services.logging_service import LoggingService
+from utils.checks import check_module_enabled
 
 
 class Roles(commands.Cog):
@@ -28,6 +29,9 @@ class Roles(commands.Cog):
         # Cancelamos el loop al descargar el cog para no dejar tareas huérfanas en memoria
         self.check_inactivity.cancel()
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_module_enabled(interaction, "roles")
+
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         """
@@ -38,6 +42,9 @@ class Roles(commands.Cog):
         (antes esto solo pasaba en el ciclo de 24h de check_inactivity).
         """
         if message.author.bot or not message.guild:
+            return
+
+        if not is_module_enabled(message.guild.id, "roles"):
             return
 
         with SessionLocal() as session:
@@ -94,6 +101,9 @@ class Roles(commands.Cog):
         threshold = datetime.utcnow() - timedelta(days=INACTIVITY_DAYS)
 
         for guild in self.bot.guilds:
+            if not is_module_enabled(guild.id, "roles"):
+                continue
+
             config = get_or_create_guild_config(guild.id)
             if config.role_inactive is None:
                 continue
@@ -121,15 +131,28 @@ class Roles(commands.Cog):
 
                 last_active = activity_map.get(member.id)
 
-                # IMPORTANTE: si no hay registro de actividad, NO lo tratamos como
-                # inactivo. Antes esta rama incluía "last_active is None", lo cual
-                # marcaba a cualquiera sin dato guardado, incluida gente que sí
-                # hablaba pero cuyo registro no se creó por cualquier motivo (por
-                # ejemplo, si el módulo estuvo apagado un tiempo). Ahora solo se
-                # marca inactivo cuando SÍ tenemos una fecha y es más vieja que el
-                # umbral — sin dato, no tocamos el rol y esperamos a que hable de
-                # nuevo (eso crea su registro) o a que un admin decida a mano.
-                if last_active is not None and last_active < threshold:
+                if last_active is None:
+                    # Sin ningún registro de actividad: no podemos confirmar que esté
+                    # inactivo (puede ser por un corte temporal del tracking, no porque
+                    # la persona no hable). Si por error quedó con el rol puesto, se lo
+                    # quitamos aquí mismo — esto además sirve para auto-reparar a quien
+                    # haya quedado mal marcado por el incidente de módulos cruzados.
+                    if inactive_role in member.roles:
+                        try:
+                            await member.remove_roles(inactive_role, reason="Sin registro de actividad — se retira la marca por precaución")
+                            await LoggingService.log_action(
+                                self.bot, guild,
+                                "Rol de Inactividad Removido (auto-reparación)",
+                                f"{member.mention} no tenía registro de actividad; se le quitó el rol de Inactivo por precaución.",
+                                discord.Color.green(),
+                                member
+                            )
+                        except discord.Forbidden:
+                            pass
+                    continue
+
+                # --- PASADA 1: asignar rol a inactivos ---
+                if last_active < threshold:
                     if inactive_role not in member.roles:
                         try:
                             await member.add_roles(inactive_role, reason=f"Inactividad de {INACTIVITY_DAYS} días")
@@ -144,7 +167,7 @@ class Roles(commands.Cog):
                             pass
 
                 # --- PASADA 2: quitar rol a quienes volvieron a estar activos ---
-                elif last_active >= threshold:
+                else:
                     if inactive_role in member.roles:
                         try:
                             await member.remove_roles(inactive_role, reason="Usuario activo otra vez")

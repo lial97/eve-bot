@@ -1,6 +1,7 @@
 import discord
 from discord import app_commands
 from discord.ext import commands
+from database import is_module_enabled
 from services.autorole_service import AutoRoleService
 from utils.checks import check_module_enabled
 
@@ -16,6 +17,8 @@ class AutoRole(commands.Cog):
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
         """Se dispara cuando un nuevo miembro entra al servidor."""
+        if not is_module_enabled(member.guild.id, "autorole"):
+            return
         await AutoRoleService.assign_role_to_member(member, self.bot)
 
     # Grupo de comandos /autorole
