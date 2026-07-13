@@ -509,4 +509,233 @@ la unión de ambos. `/sync` con código viejo volvía a registrar los globales.
 
 ---
 
-*Última actualización: 13 de julio de 2026 — incidente cerrado.*
+## 2026-07-13 — Mejora de mensajes en canales de logs
+
+### Problema
+
+Los embeds de log mostraban IDs numéricos de Discord visibles para todos:
+
+```
+Usuario
+@Alex (553300548271472666)
+```
+
+Esto se veía poco profesional y repetía información (la descripción ya mencionaba al usuario).
+
+### Causa
+
+`LoggingService.log_action()` añadía siempre:
+
+```python
+embed.add_field(name="Usuario", value=f"{member.mention} ({member.id})")
+```
+
+Todos los módulos que pasaban `member=` heredaban ese formato.
+
+### Solución
+
+Refactor de `services/logging_service.py`:
+
+| Cambio | Detalle |
+|--------|---------|
+| Sin IDs en pantalla | Solo `@mención`, nunca el número de Discord |
+| Campos semánticos | **Por** = quien ejecutó la acción; **Miembro** = afectado |
+| Bot en acciones automáticas | Campo **Origen: Automático** (sin mostrar el bot como "Usuario") |
+| Títulos unificados | Formato `Módulo · Acción` (ej. `Música · Reproducción iniciada`) |
+| Enlaces de música | `[YouTube](url)` en vez de URL cruda en campo "URL" |
+
+### Ejemplos antes → después
+
+**Inactividad (auto-reparación)**
+
+```
+Antes: Rol de Inactividad Removido (auto-reparación)
+       Usuario: @user (263432021538373632)
+
+Ahora: Inactividad · Reparación automática
+       Miembro: @user
+```
+
+**Música**
+
+```
+Antes: Música: Iniciando Reproducción
+       Usuario: @Alex (553300548271472666)
+
+Ahora: Música · Reproducción iniciada
+       Por: @Alex
+       Enlace: [YouTube](...)
+```
+
+**Prestigio**
+
+```
+Antes: Configuración de Prestigio: Desactivado
+       Usuario: @Alex (553300548271472666)
+
+Ahora: Prestigio · Sistema desactivado
+       Por: @Alex
+```
+
+### Archivos modificados
+
+| Archivo | Cambio |
+|---------|--------|
+| `services/logging_service.py` | Motor central: `format_user()`, `actor`/`subject`, sin IDs |
+| `cogs/roles.py` | Títulos y campos de inactividad |
+| `cogs/music.py` | Títulos de música y enlaces |
+| `cogs/prestige.py` | Títulos de prestigio; ranking sin "Usuario ID …" |
+| `services/prestige_service.py` | Logs de puntos y baneo |
+| `services/autorole_service.py` | Log de auto-rol |
+| `cogs/admin.py`, `cogs/welcome.py` | Logs de configuración |
+| `cogs/moderation.py` | Kick/ban/AutoMod sin IDs |
+| `cogs/eve_online/zkill.py` | IDs EVE en campo separado (son datos de juego, no de Discord) |
+
+### Convención de títulos para logs futuros
+
+```
+<Módulo> · <Acción corta>
+```
+
+Ejemplos: `Bienvenida · Sistema activado`, `AutoMod · Configuración actualizada`, `zKill · Corporación añadida`.
+
+Al llamar `log_action`:
+
+- `actor=interaction.user` → quien ejecutó el comando
+- `subject=member` → miembro afectado por la acción
+- No pasar `member=` posicional si puedes usar `actor`/`subject` explícitos
+
+---
+
+## 2026-07-11 a 2026-07-13 — Módulo de música: fix YouTube 403 (contexto)
+
+### Problema original
+
+`/play` fallaba en Oracle Cloud con:
+
+- `Sign in to confirm you're not a bot`
+- `HTTP error 403 Forbidden` al streamear URL de googlevideo.com con FFmpeg
+
+### Causas (capas superpuestas)
+
+1. **IP de datacenter** — YouTube bloquea más agresivo que IPs residenciales
+2. **Cookies inválidas/rotadas** — YouTube renueva tokens de sesión
+3. **Falta de runtime JS (deno)** — yt-dlp necesita resolver challenges de YouTube
+4. **Falta de `remote_components: ejs:github`** — script solucionador de JS
+5. **Streaming directo a FFmpeg** — URLs firmadas atadas a la sesión de yt-dlp
+
+### Solución aplicada (estado actual en producción)
+
+| Componente | Configuración |
+|------------|---------------|
+| Cookies | `/home/ubuntu/luna-bot/eve-bot/proyecto-luna/cookies.txt` |
+| Deno | `/home/ubuntu/.deno/bin/deno` |
+| yt-dlp | `remote_components: ["ejs:github"]`, `js_runtimes: {"deno": {"path": "..."}}` |
+| Reproducción | **Descarga completa a disco** (`/tmp/lunabot_music/`) → FFmpeg reproduce archivo local |
+
+**Trade-off:** la música es **confiable** pero **más lenta** al iniciar, porque `/play` espera a que termine la descarga entera antes de sonar.
+
+### Mantenimiento periódico
+
+- Renovar `cookies.txt` cuando vuelva el error de bot (exportar → subir de inmediato → no navegar YouTube con esa cuenta)
+- Revisar `/tmp/lunabot_music/` si el disco se llena (los archivos se borran tras reproducir, pero un crash puede dejar restos)
+- Mantener `yt-dlp` actualizado en el venv
+
+---
+
+## Guía — Cómo mejorar el tiempo de respuesta de `/play` (sin implementar aún)
+
+Documento de referencia para futuras mejoras. **No está implementado en el código actual.**
+
+### Por qué tarda hoy
+
+Flujo actual cuando alguien usa `/play`:
+
+```
+1. defer()                    ← Discord muestra "pensando…"
+2. Conectar al canal de voz   ← 1–5 s si el bot no estaba conectado
+3. yt-dlp: resolver JS        ← 1–3 s (más la 1ª vez; luego cacheado)
+4. yt-dlp: buscar en YouTube  ← 1–2 s extra si escribiste nombre, no URL
+5. yt-dlp: DESCARGAR TODO     ← 5–30+ s según duración y calidad del audio
+6. "Añadido a la cola"        ← recién aquí responde el bot
+7. FFmpeg reproduce archivo   ← casi instantáneo (ya está en disco)
+```
+
+El cuello de botella principal es el **paso 5**: descargar el archivo **completo** antes de empezar a sonar. Eso es el precio de evitar el 403.
+
+### Estrategias por impacto (de más fácil a más compleja)
+
+#### Nivel 1 — Mejoras de configuración (bajo esfuerzo)
+
+| Idea | Qué hace | Ganancia estimada |
+|------|----------|-------------------|
+| **Formato de audio más liviano** | Usar `worstaudio` o límite de bitrate en vez de `bestaudio/best` | Descarga 2–5× más rápida; calidad un poco menor |
+| **Cookies siempre frescas** | Evitar reintentos y fallos por sesión inválida | Menos timeouts de 10–30 s |
+| **yt-dlp actualizado** | `pip install -U yt-dlp` en el venv | Mejor compatibilidad con YouTube |
+| **Pegar URL directa** | Educar a usuarios: URL en vez de búsqueda por nombre | Ahorra 1–2 s de búsqueda |
+
+#### Nivel 2 — Mejoras de UX (percepción de velocidad)
+
+| Idea | Qué hace |
+|------|----------|
+| **Responder antes de terminar la descarga** | Tras identificar el título (solo metadata), enviar "🔍 Descargando: **Título**…" y seguir descargando en segundo plano |
+| **`/join` previo** | Usuario conecta el bot al canal antes de `/play`; la conexión de voz no suma al tiempo de espera |
+| **Mensaje de progreso** | Editar el mensaje efímero mientras descarga ("Descargando… 40%") |
+
+La percepción mejora aunque el audio tarde lo mismo en sonar.
+
+#### Nivel 3 — Pipeline de descarga (medio esfuerzo, buen impacto real)
+
+| Idea | Qué hace |
+|------|----------|
+| **Precarga de la siguiente canción** | Mientras suena la canción actual, descargar la siguiente de la cola en paralelo → `/skip` o siguiente track casi instantáneo |
+| **Caché por video ID** | Si alguien pide la misma URL en 24 h, reutilizar archivo en disco sin volver a YouTube |
+| **Descarga en dos fases** | Fase A: `extract_info` (rápido, solo metadata) → confirmar al usuario; Fase B: `download` en background |
+
+#### Nivel 4 — Arquitectura avanzada (alto esfuerzo)
+
+| Idea | Pros | Contras |
+|------|------|---------|
+| **Lavalink** | Estándar de bots de música; nodo dedicado; cola y precarga integradas | Servidor extra, más infraestructura |
+| **Streaming híbrido** | Intentar stream; si 403, fallback a descarga | Más código, dos caminos a mantener |
+| **Pool de workers yt-dlp** | Varias descargas simultáneas sin bloquear el bot | Más RAM/CPU en Oracle |
+
+### Recomendación práctica (orden sugerido)
+
+Si en el futuro se quiere implementar, este orden da mejor relación esfuerzo/resultado:
+
+1. **Formato de audio más liviano** — cambio mínimo en `YTDL_OPTIONS`
+2. **Respuesta temprana con título** — el usuario ve feedback en 2–3 s
+3. **Precarga de la siguiente en cola** — mejora mucho la experiencia de playlist
+4. **Caché por URL/video ID** — evita re-descargas repetidas
+5. **Evaluar Lavalink** — solo si el módulo de música crece mucho
+
+### Lo que NO conviene volver a intentar (ya probado)
+
+| Enfoque | Por qué falló |
+|---------|---------------|
+| Stream URL directa a FFmpeg | 403 — YouTube ata la URL a la sesión de yt-dlp |
+| Solo headers HTTP a FFmpeg | Mismo 403 |
+| `player_client=android` sin cookies | "Sign in to confirm you're not a bot" en IP de datacenter |
+| Cookies viejas | Rotadas por YouTube; hay que re-exportar |
+
+### Comandos útiles para diagnosticar lentitud en el servidor
+
+```bash
+# Medir solo extracción de metadata (sin descargar)
+time yt-dlp --cookies cookies.txt --remote-components ejs:github \
+  --js-runtimes deno:/home/ubuntu/.deno/bin/deno \
+  --skip-download "URL_DE_YOUTUBE"
+
+# Medir descarga completa de audio liviano
+time yt-dlp --cookies cookies.txt --remote-components ejs:github \
+  --js-runtimes deno:/home/ubuntu/.deno/bin/deno \
+  -f worstaudio --no-playlist "URL_DE_YOUTUBE"
+```
+
+Comparar tiempos entre `bestaudio` y `worstaudio` da una idea real de cuánto se ganaría con formato más liviano.
+
+---
+
+*Última actualización: 13 de julio de 2026 — logs mejorados + guía de latencia de música documentada.*
+

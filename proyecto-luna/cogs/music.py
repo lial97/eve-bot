@@ -2,7 +2,6 @@ import asyncio
 import os
 import tempfile
 import uuid
-from functools import partial
 
 import discord
 from discord import app_commands
@@ -29,7 +28,9 @@ os.makedirs(MUSIC_CACHE_DIR, exist_ok=True)
 # confiable es dejar que yt-dlp descargue el archivo (con sus cookies, headers
 # y reintentos) y que FFmpeg reproduzca ese archivo ya en disco.
 YTDL_OPTIONS = {
-    "format": "bestaudio/best",
+    # Prioriza audio ≤128 kbps: archivos más pequeños y descarga más rápida.
+    # Suficiente para voz en Discord; si no hay match, cae a worstaudio/best.
+    "format": "bestaudio[abr<=128]/worstaudio/best",
     "quiet": True,
     "no_warnings": True,
     "default_search": "auto",   # Permite buscar por nombre además de por URL
@@ -80,12 +81,34 @@ class Music(commands.Cog):
         # evitando un KeyError en la primera llamada.
         return self.queues.setdefault(guild_id, [])
 
-    async def _download_audio(self, search: str) -> dict | None:
+    async def _extract_metadata(self, search: str) -> dict | None:
         """
-        Busca y DESCARGA el audio a un archivo temporal único.
-        Es bloqueante (I/O + red), por eso se ejecuta en run_in_executor para
-        no congelar el event loop de asyncio mientras descarga.
-        Si el resultado tiene 'entries', es una playlist — tomamos solo el primer item.
+        Resuelve título y URL de YouTube sin descargar el archivo (rápido).
+        Permite responder al usuario en pocos segundos mientras la descarga sigue.
+        """
+        loop = self.bot.loop
+
+        def _run():
+            with YoutubeDL(YTDL_OPTIONS) as ydl:
+                info = ydl.extract_info(search, download=False)
+                if info and "entries" in info:
+                    info = info["entries"][0]
+                return info
+
+        info = await loop.run_in_executor(None, _run)
+        if info is None:
+            return None
+
+        return {
+            "title": info.get("title", "Canción sin título"),
+            "webpage_url": info.get("webpage_url"),
+        }
+
+    async def _download_audio(self, source: str, *, title: str | None = None) -> dict | None:
+        """
+        Descarga el audio a un archivo temporal único.
+        `source` debe ser una URL de YouTube (idealmente la de _extract_metadata).
+        Es bloqueante (I/O + red), por eso se ejecuta en run_in_executor.
         """
         loop = self.bot.loop
         unique_id = uuid.uuid4().hex
@@ -96,7 +119,7 @@ class Music(commands.Cog):
 
         def _run():
             with YoutubeDL(download_opts) as ydl:
-                info = ydl.extract_info(search, download=True)
+                info = ydl.extract_info(source, download=True)
                 if info and "entries" in info:
                     info = info["entries"][0]
                 return info
@@ -110,7 +133,7 @@ class Music(commands.Cog):
             return None
 
         return {
-            "title": info.get("title", "Canción sin título"),
+            "title": title or info.get("title", "Canción sin título"),
             "webpage_url": info.get("webpage_url"),
             "file_path": downloads[0]["filepath"],
         }
@@ -339,9 +362,8 @@ class Music(commands.Cog):
     async def play(self, interaction: discord.Interaction, *, search: str):
         """
         Slash command: /play [search]
-        Busca la canción en YouTube o URL, la DESCARGA a un archivo temporal
-        y la encola. La descarga ocurre aquí (no al momento de reproducir)
-        para que cualquier error de YouTube se reporte de inmediato.
+        Fase 1: resuelve título/URL (rápido) y avisa al usuario.
+        Fase 2: descarga el audio a un archivo temporal y lo encola.
         """
         if interaction.guild is None:
             await interaction.response.send_message("Este comando solo funciona en servidores.", ephemeral=True)
@@ -356,9 +378,22 @@ class Music(commands.Cog):
             if voice_client is None:
                 return
 
-        song = await self._download_audio(search)
+        metadata = await self._extract_metadata(search)
+        if metadata is None:
+            await interaction.followup.send("No pude encontrar la canción solicitada.", ephemeral=True)
+            return
+
+        download_source = metadata.get("webpage_url") or search
+        status_msg = await interaction.followup.send(
+            f"🔍 Encontré: **{metadata['title']}** — descargando…",
+            wait=True,
+        )
+
+        song = await self._download_audio(download_source, title=metadata["title"])
         if song is None:
-            await interaction.followup.send("No pude encontrar o descargar la canción solicitada.", ephemeral=True)
+            await status_msg.edit(
+                content=f"No pude descargar **{metadata['title']}**. Intenta de nuevo o usa otra URL."
+            )
             return
 
         queue = self._get_queue(interaction.guild.id)
@@ -367,7 +402,7 @@ class Music(commands.Cog):
         # Si había una tarea de desconexión, la cancelamos porque ya hay música
         self._cancel_disconnect_task(interaction.guild.id)
 
-        await interaction.followup.send(f"Añadido a la cola: **{song['title']}**")
+        await status_msg.edit(content=f"✅ Añadido a la cola: **{song['title']}**")
 
         if not voice_client.is_playing():
             await self._start_playback(interaction)
