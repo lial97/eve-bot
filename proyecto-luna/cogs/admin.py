@@ -126,10 +126,10 @@ class ChannelSelect(discord.ui.Select):
         update_guild_config(interaction.guild.id, **{key_name: channel_id})
         await LoggingService.log_action(
             self.admin_cog.bot, interaction.guild,
-            "Configuración de Canal Actualizada",
-            f"El canal para **{self.channel_type}** ha sido cambiado a <#{channel_id}>.",
+            "Configuración · Canal actualizado",
+            f"Tipo **{self.channel_type}** → <#{channel_id}>",
             discord.Color.blue(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message(
             f"Configuración actualizada: **{self.channel_type}** = <#{channel_id}>",
@@ -634,10 +634,10 @@ class Admin(commands.Cog):
         update_guild_config(interaction.guild.id, **{key_name: destination.id})
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Configuración de Canal Actualizada",
-            f"El canal para **{channel_type.name}** ha sido cambiado a {destination.mention}.",
+            "Configuración · Canal actualizado",
+            f"**{channel_type.name}** → {destination.mention}",
             discord.Color.blue(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message(
             f"Canal de configuración actualizado: **{channel_type.name}** → {destination.mention}", ephemeral=True)
@@ -670,10 +670,10 @@ class Admin(commands.Cog):
         update_guild_config(interaction.guild.id, **{key_name: target_role.id})
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Configuración de Rol Actualizada",
-            f"El rol para **{role_type.name}** ha sido cambiado a {target_role.mention}.",
+            "Configuración · Rol actualizado",
+            f"**{role_type.name}** → {target_role.mention}",
             discord.Color.blue(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message(f"Rol actualizado: **{role_type.name}** → {target_role.mention}",
                                                 ephemeral=True)
@@ -739,10 +739,10 @@ class Admin(commands.Cog):
         update_guild_config(interaction.guild.id, **updates)
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Configuración de AutoMod Actualizada",
-            "Se han modificado los umbrales o el estado del AutoMod.",
+            "AutoMod · Configuración actualizada",
+            "Se modificaron umbrales o el estado del sistema.",
             discord.Color.blue(),
-            interaction.user,
+            actor=interaction.user,
             fields={k: str(v) for k, v in updates.items()}
         )
         await interaction.response.send_message(f"Configuración de AutoMod actualizada correctamente.", ephemeral=True)
@@ -848,10 +848,10 @@ class Admin(commands.Cog):
         update_guild_config(interaction.guild.id, **updates)
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Puntuaciones de AutoMod Actualizadas",
-            "Se han modificado los valores de puntuación para las reglas de AutoMod.",
+            "AutoMod · Puntuaciones actualizadas",
+            "Se ajustaron los valores de puntuación por regla.",
             discord.Color.blue(),
-            interaction.user,
+            actor=interaction.user,
             fields={k: str(v) for k, v in updates.items()}
         )
         await interaction.response.send_message(f"Puntuaciones de AutoMod actualizadas correctamente.", ephemeral=True)
@@ -930,10 +930,10 @@ class Admin(commands.Cog):
         update_guild_config(ctx.guild.id, **{key_name: int(value)})
         await LoggingService.log_action(
             self.bot, ctx.guild,
-            "Configuración Manual Actualizada (Legacy)",
-            f"Se actualizó la columna `{key_name}` a `{value}`.",
+            "Configuración · Actualización manual",
+            f"Campo `{key_name}` actualizado.",
             discord.Color.blue(),
-            ctx.author
+            actor=ctx.author,
         )
         await ctx.send(f"Configuración actualizada: `{key_name}` = `{value}`.")
 

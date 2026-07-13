@@ -73,14 +73,29 @@ async def sync_guild_commands(bot, guild) -> None:
             if is_module_enabled(guild.id, module_name):
                 continue  # Módulo activo: sus comandos se quedan tal cual
 
+            logger.info("[sync-debug] %s: módulo '%s' desactivado, buscando sus comandos...", guild.name, module_name)
             for cog_name in cog_names:
                 cog = bot.get_cog(cog_name)
                 if cog is None:
+                    logger.info("[sync-debug]   cog '%s' NO encontrado (bot.get_cog devolvió None)", cog_name)
                     continue
-                for command in cog.get_app_commands():
-                    bot.tree.remove_command(command.name, guild=guild)
+                app_cmds = cog.get_app_commands()
+                logger.info("[sync-debug]   cog '%s' encontrado, comandos: %s", cog_name, [c.name for c in app_cmds])
+                for command in app_cmds:
+                    removed = bot.tree.remove_command(command.name, guild=guild)
+                    logger.info(
+                        "[sync-debug]     remove_command('%s') -> %s",
+                        command.name,
+                        "OK" if removed else "NO ENCONTRADO EN EL ÁRBOL DEL GUILD",
+                    )
 
-        await bot.tree.sync(guild=guild)
+        synced = await bot.tree.sync(guild=guild)
+        logger.info(
+            "[sync-debug] %s: sync final subió %d comandos: %s",
+            guild.name,
+            len(synced),
+            [c.name for c in synced],
+        )
     except Exception:
         # Un fallo al sincronizar un guild puntual no debe tumbar el bot
         # ni impedir que se sincronicen los demás servidores.

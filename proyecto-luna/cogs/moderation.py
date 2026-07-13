@@ -80,14 +80,13 @@ class Moderation(commands.Cog):
 
         # 2. Logs de entrada
         embed = discord.Embed(
-            title="Miembro unido",
-            description=f"{member.mention} se ha unido al servidor.",
+            title="Moderación · Nuevo miembro",
+            description=f"{member.mention} se unió al servidor.",
             color=discord.Color.green(),
             timestamp=datetime.utcnow()
         )
         embed.set_thumbnail(url=member.display_avatar.url)
-        embed.add_field(name="ID", value=member.id)
-        embed.add_field(name="Edad de cuenta", value=f"{account_age.days} días")
+        embed.add_field(name="Cuenta creada hace", value=f"{account_age.days} días", inline=True)
         if is_new:
             embed.add_field(name="Aviso", value="⚠️ Cuenta sospechosamente nueva", inline=False)
             
@@ -100,8 +99,8 @@ class Moderation(commands.Cog):
             return
 
         embed = discord.Embed(
-            title="Miembro salido",
-            description=f"{member.mention} ha dejado el servidor.",
+            title="Moderación · Miembro salió",
+            description=f"{member.mention} abandonó el servidor.",
             color=discord.Color.orange(),
             timestamp=datetime.utcnow()
         )
@@ -259,12 +258,12 @@ class Moderation(commands.Cog):
         rules = "\n".join([f"• {rule}" for rule in analysis["rules"]])
         
         embed = discord.Embed(
-            title="AutoMod: Detección de Riesgo",
-            description=f"**Acción aplicada:** {action}",
+            title="AutoMod · Detección de riesgo",
+            description=f"**Acción:** {action}",
             color=discord.Color.red() if score >= 41 else discord.Color.orange(),
             timestamp=datetime.utcnow()
         )
-        embed.add_field(name="Usuario", value=f"{message.author.mention} ({message.author.id})", inline=True)
+        embed.add_field(name="Miembro", value=message.author.mention, inline=True)
         embed.add_field(name="Puntuación", value=str(score), inline=True)
         embed.add_field(name="Canal", value=message.channel.mention, inline=True)
         embed.add_field(name="Reglas Activadas", value=rules or "Ninguna", inline=False)
@@ -458,8 +457,8 @@ class Moderation(commands.Cog):
             await member.kick(reason=f"Por {interaction.user}: {reason}")
             
             embed = discord.Embed(
-                title="Usuario Expulsado",
-                description=f"**Usuario:** {member} ({member.id})\n**Moderador:** {interaction.user.mention}\n**Razón:** {reason}",
+                title="Moderación · Expulsión",
+                description=f"**Miembro:** {member.mention}\n**Moderador:** {interaction.user.mention}\n**Motivo:** {reason}",
                 color=discord.Color.red(),
                 timestamp=datetime.utcnow()
             )
@@ -489,8 +488,8 @@ class Moderation(commands.Cog):
             await member.ban(reason=f"Por {interaction.user}: {reason}", delete_message_days=delete_message_days)
             
             embed = discord.Embed(
-                title="Usuario Baneado",
-                description=f"**Usuario:** {member} ({member.id})\n**Moderador:** {interaction.user.mention}\n**Razón:** {reason}",
+                title="Moderación · Baneo",
+                description=f"**Miembro:** {member.mention}\n**Moderador:** {interaction.user.mention}\n**Motivo:** {reason}",
                 color=discord.Color.dark_red(),
                 timestamp=datetime.utcnow()
             )
@@ -521,8 +520,8 @@ class Moderation(commands.Cog):
             await interaction.guild.unban(member, reason="Softban: limpieza de mensajes completada")
             
             embed = discord.Embed(
-                title="Usuario Softbaneado",
-                description=f"**Usuario:** {member} ({member.id})\n**Moderador:** {interaction.user.mention}\n**Razón:** {reason}",
+                title="Moderación · Softban",
+                description=f"**Miembro:** {member.mention}\n**Moderador:** {interaction.user.mention}\n**Motivo:** {reason}",
                 color=discord.Color.light_grey(),
                 timestamp=datetime.utcnow()
             )
@@ -541,8 +540,8 @@ class Moderation(commands.Cog):
             await interaction.guild.unban(user, reason=f"Por {interaction.user}: {reason}")
             
             embed = discord.Embed(
-                title="Usuario Desbaneado",
-                description=f"**Usuario:** {user} ({user.id})\n**Moderador:** {interaction.user.mention}\n**Razón:** {reason}",
+                title="Moderación · Desbaneo",
+                description=f"**Miembro:** {user.mention}\n**Moderador:** {interaction.user.mention}\n**Motivo:** {reason}",
                 color=discord.Color.green(),
                 timestamp=datetime.utcnow()
             )

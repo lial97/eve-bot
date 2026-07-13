@@ -79,10 +79,10 @@ class Roles(commands.Cog):
             await message.author.remove_roles(inactive_role, reason="Usuario volvió a escribir")
             await LoggingService.log_action(
                 self.bot, message.guild,
-                "Rol de Inactividad Removido",
-                f"{message.author.mention} volvió a escribir y ya no se considera inactivo.",
+                "Inactividad · Rol retirado",
+                "El miembro volvió a participar y ya no se considera inactivo.",
                 discord.Color.green(),
-                message.author,
+                subject=message.author,
             )
         except discord.Forbidden:
             pass
@@ -142,10 +142,10 @@ class Roles(commands.Cog):
                             await member.remove_roles(inactive_role, reason="Sin registro de actividad — se retira la marca por precaución")
                             await LoggingService.log_action(
                                 self.bot, guild,
-                                "Rol de Inactividad Removido (auto-reparación)",
-                                f"{member.mention} no tenía registro de actividad; se le quitó el rol de Inactivo por precaución.",
+                                "Inactividad · Reparación automática",
+                                "Se retiró el rol **Inactivo** por falta de historial de actividad (medida de precaución).",
                                 discord.Color.green(),
-                                member
+                                subject=member,
                             )
                         except discord.Forbidden:
                             pass
@@ -158,10 +158,10 @@ class Roles(commands.Cog):
                             await member.add_roles(inactive_role, reason=f"Inactividad de {INACTIVITY_DAYS} días")
                             await LoggingService.log_action(
                                 self.bot, guild,
-                                "Rol de Inactividad Asignado",
-                                f"El usuario {member.mention} ha sido marcado como inactivo.",
+                                "Inactividad · Rol asignado",
+                                f"Sin actividad registrada en los últimos **{INACTIVITY_DAYS}** días.",
                                 discord.Color.dark_grey(),
-                                member
+                                subject=member,
                             )
                         except discord.Forbidden:
                             pass
@@ -173,10 +173,10 @@ class Roles(commands.Cog):
                             await member.remove_roles(inactive_role, reason="Usuario activo otra vez")
                             await LoggingService.log_action(
                                 self.bot, guild,
-                                "Rol de Inactividad Removido",
-                                "El usuario ha vuelto a escribir y ya no se considera inactivo.",
+                                "Inactividad · Rol retirado",
+                                "El miembro volvió a estar activo y ya no requiere el rol **Inactivo**.",
                                 discord.Color.green(),
-                                member
+                                subject=member,
                             )
                         except discord.Forbidden:
                             pass

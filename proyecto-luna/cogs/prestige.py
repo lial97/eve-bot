@@ -150,7 +150,7 @@ class PrestigeCog(commands.Cog):
         description = []
         for rank, record in enumerate(records, start=1):
             member = interaction.guild.get_member(record.user_id)
-            name = member.display_name if member else f"Usuario ID {record.user_id}"
+            name = member.display_name if member else "Miembro no disponible"
             description.append(f"**{rank}.** {name} — {record.points:.2f}")
 
         await interaction.response.send_message("\n".join(description))
@@ -167,10 +167,10 @@ class PrestigeCog(commands.Cog):
         update_guild_config(interaction.guild.id, prestige_enabled=1)
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Configuración de Prestigio: Activado",
-            "El sistema de prestigio ha sido activado en este servidor.",
+            "Prestigio · Sistema activado",
+            "El sistema de puntos quedó habilitado en este servidor.",
             discord.Color.green(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message("✅ Sistema de prestigio activado en este servidor.", ephemeral=True)
 
@@ -181,10 +181,10 @@ class PrestigeCog(commands.Cog):
         update_guild_config(interaction.guild.id, prestige_enabled=0)
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Configuración de Prestigio: Desactivado",
-            "El sistema de prestigio ha sido desactivado en este servidor.",
+            "Prestigio · Sistema desactivado",
+            "El sistema de puntos quedó deshabilitado en este servidor.",
             discord.Color.red(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message("✅ Sistema de prestigio desactivado en este servidor.", ephemeral=True)
 

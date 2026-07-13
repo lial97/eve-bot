@@ -95,10 +95,10 @@ class Welcome(commands.Cog):
         update_guild_config(interaction.guild.id, welcome_message=mensaje)
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Configuración de Bienvenida: Mensaje",
-            "Se ha actualizado el mensaje de bienvenida.",
+            "Bienvenida · Mensaje actualizado",
+            "Se guardó un nuevo mensaje de bienvenida personalizado.",
             discord.Color.blue(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message("✅ Mensaje de bienvenida actualizado.", ephemeral=True)
 
@@ -109,10 +109,10 @@ class Welcome(commands.Cog):
         update_guild_config(interaction.guild.id, welcome_channel=canal.id)
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Configuración de Bienvenida: Canal",
-            f"El canal de bienvenida ha sido cambiado a {canal.mention}.",
+            "Bienvenida · Canal configurado",
+            f"Canal de destino: {canal.mention}",
             discord.Color.blue(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message(f"✅ Canal de bienvenida establecido en {canal.mention}.", ephemeral=True)
 
@@ -122,10 +122,10 @@ class Welcome(commands.Cog):
         update_guild_config(interaction.guild.id, welcome_enabled=1)
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Configuración de Bienvenida: Activada",
-            "El sistema de bienvenida ha sido activado.",
+            "Bienvenida · Sistema activado",
+            "Los mensajes de bienvenida quedaron habilitados.",
             discord.Color.green(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message("✅ Sistema de bienvenida activado.", ephemeral=True)
 
@@ -135,10 +135,10 @@ class Welcome(commands.Cog):
         update_guild_config(interaction.guild.id, welcome_enabled=0)
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Configuración de Bienvenida: Desactivada",
-            "El sistema de bienvenida ha sido desactivado.",
+            "Bienvenida · Sistema desactivado",
+            "Los mensajes de bienvenida quedaron deshabilitados.",
             discord.Color.red(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message("✅ Sistema de bienvenida desactivado.", ephemeral=True)
 
@@ -164,10 +164,10 @@ class Welcome(commands.Cog):
         update_guild_config(interaction.guild.id, welcome_message=None, welcome_enabled=0)
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Configuración de Bienvenida: Reiniciada",
-            "La configuración de bienvenida ha sido restaurada a los valores por defecto.",
+            "Bienvenida · Configuración restaurada",
+            "Se volvió a la configuración predeterminada.",
             discord.Color.orange(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message("✅ Configuración de bienvenida restaurada a los valores por defecto (desactivado y mensaje original).", ephemeral=True)
 

@@ -159,11 +159,11 @@ class Music(commands.Cog):
 
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Música: Iniciando Reproducción",
-            f"Reproduciendo: **{song['title']}**",
+            "Música · Reproducción iniciada",
+            f"**{song['title']}**",
             discord.Color.purple(),
-            interaction.user,
-            fields={"URL": song.get("webpage_url", "N/A")}
+            actor=interaction.user,
+            fields={"Enlace": LoggingService.format_link("YouTube", song.get("webpage_url"))},
         )
 
     async def _play_next(self, interaction: discord.Interaction):
@@ -203,11 +203,10 @@ class Music(commands.Cog):
 
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Música: Siguiente Canción",
-            f"Reproduciendo ahora: **{song['title']}**",
+            "Música · Siguiente en cola",
+            f"**{song['title']}**",
             discord.Color.purple(),
-            interaction.user,
-            fields={"URL": song.get("webpage_url", "N/A")}
+            fields={"Enlace": LoggingService.format_link("YouTube", song.get("webpage_url"))},
         )
 
     async def _schedule_disconnect(self, interaction: discord.Interaction):
@@ -242,10 +241,9 @@ class Music(commands.Cog):
 
                 await LoggingService.log_action(
                     self.bot, interaction.guild,
-                    "Música: Auto-Desconexión",
-                    "El bot se ha desconectado automáticamente por inactividad.",
+                    "Música · Desconexión automática",
+                    "El bot salió del canal de voz tras **5 minutos** sin canciones en cola.",
                     discord.Color.red(),
-                    self.bot.user
                 )
         except asyncio.CancelledError:
             pass
@@ -306,10 +304,10 @@ class Music(commands.Cog):
         if voice_client is not None:
             await LoggingService.log_action(
                 self.bot, interaction.guild,
-                "Música: Bot Conectado",
-                f"El bot se ha unido al canal de voz: **{voice_client.channel.name}**",
+                "Música · Conexión al canal",
+                f"Canal de voz: **{voice_client.channel.name}**",
                 discord.Color.green(),
-                interaction.user
+                actor=interaction.user,
             )
             await interaction.response.send_message(f"Conectado a {voice_client.channel.name}.")
 
@@ -329,10 +327,10 @@ class Music(commands.Cog):
         self._cancel_disconnect_task(interaction.guild.id)
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Música: Bot Desconectado",
-            f"El bot ha dejado el canal de voz: **{channel_name}**",
+            "Música · Desconexión",
+            f"Canal de voz: **{channel_name}**",
             discord.Color.red(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message("Me he desconectado del canal de voz.")
 
@@ -386,10 +384,10 @@ class Music(commands.Cog):
             voice_client.stop()
             await LoggingService.log_action(
                 self.bot, interaction.guild,
-                "Música: Canción Saltada",
-                "Se ha saltado la canción actual.",
+                "Música · Canción saltada",
+                "Se omitió la pista en reproducción.",
                 discord.Color.orange(),
-                interaction.user
+                actor=interaction.user,
             )
             await interaction.response.send_message("Canción saltada.")
         else:
@@ -416,10 +414,10 @@ class Music(commands.Cog):
         voice_client.pause()
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Música: Reproducción Pausada",
-            "Se ha pausado la música. Usa /resume para continuar.",
+            "Música · Reproducción pausada",
+            "La cola se mantiene. Usa `/resume` para continuar.",
             discord.Color.orange(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message("⏸️ Reproducción pausada. Usa `/resume` para continuar por donde quedó.")
 
@@ -438,10 +436,10 @@ class Music(commands.Cog):
         voice_client.resume()
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Música: Reproducción Reanudada",
-            "Se ha reanudado la música.",
+            "Música · Reproducción reanudada",
+            "La reproducción continúa desde donde se pausó.",
             discord.Color.green(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message("▶️ Reproducción reanudada.")
 

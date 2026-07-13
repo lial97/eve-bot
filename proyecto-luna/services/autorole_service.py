@@ -99,10 +99,10 @@ class AutoRoleService:
             
             await LoggingService.log_action(
                 bot, guild,
-                "AutoRol: Rol Asignado",
-                f"Se ha asignado automáticamente el rol {role.mention} al nuevo miembro.",
+                "Auto-rol · Asignación",
+                f"Se asignó el rol {role.mention} al unirse al servidor.",
                 discord.Color.blue(),
-                member
+                subject=member,
             )
         except Exception as e:
             logger.exception("[AutoRole] Error assigning role to %s: %s", member.name, e)

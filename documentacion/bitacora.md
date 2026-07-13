@@ -313,3 +313,200 @@ curl -s -H "Authorization: Bot $TOKEN" \
 
 Si el primer curl devuelve 46 comandos pero el guild devuelve 21, el autocompletado seguirá mostrando
 los 46 hasta que borres los globales (con el fix desplegado + reinicio).
+
+---
+
+## 2026-07-13 — Despliegue bloqueado: cambios locales en el servidor
+
+### Síntoma
+
+`git pull origin server-oracle` falló con:
+
+```
+error: Your local changes to the following files would be overwritten by merge:
+        proyecto-luna/utils/command_sync.py
+Please commit your changes or stash them before you merge.
+```
+
+El servidor seguía en commit `d032950` (sin el fix). El `grep` seguía mostrando el mensaje viejo de `/sync`.
+
+### Causa
+
+En Oracle se editaron archivos **directamente en el servidor** (sin commit):
+
+- `proyecto-luna/utils/command_sync.py` — logs `[sync-debug]` añadidos a mano
+- `proyecto-luna/modules.json` — posible config de producción
+
+Git no puede hacer `pull` sin pisar esos cambios.
+
+### Solución en el servidor (copiar y pegar)
+
+```bash
+cd ~/luna-bot/eve-bot
+
+# 1. Respaldo por si acaso
+cp proyecto-luna/modules.json ~/modules.json.backup
+cp proyecto-luna/utils/command_sync.py ~/command_sync.py.backup
+
+# 2. Descartar el command_sync.py del servidor (el del repo ya trae fix + debug)
+git restore proyecto-luna/utils/command_sync.py
+
+# 3. Guardar modules.json aparte un momento
+git stash push -m "modules prod" proyecto-luna/modules.json
+
+# 4. Traer el código nuevo
+git pull origin server-oracle
+
+# 5. Recuperar modules.json de producción
+git stash pop
+
+# 6. Verificar que el fix está
+git log -1 --oneline
+# Debe mostrar: 32c6d07 o posterior
+
+grep -n "clear_global_commands" \
+  proyecto-luna/main.py \
+  proyecto-luna/cogs/admin.py \
+  proyecto-luna/utils/command_sync.py
+
+# 7. Reiniciar
+sudo systemctl restart lunabot
+sudo journalctl -u lunabot -f
+```
+
+### Regla para el futuro
+
+**No editar código en el servidor.** Solo en tu PC → `git push` → en Oracle `git pull`.
+
+Si necesitas cambiar `modules.json` en producción, hazlo en el repo o documenta el cambio y haz commit en una rama de deploy.
+
+---
+
+## 2026-07-13 — Despliegue exitoso en producción (cerrado)
+
+### Resultado del despliegue
+
+Tras resolver el conflicto de `git pull`, el servidor quedó en commit `32c6d07` con el fix activo.
+
+**Verificación en disco:**
+
+```
+32c6d07 (HEAD -> server-oracle, origin/server-oracle) docs: bitácora del fix...
+proyecto-luna/main.py:18:from utils.command_sync import clear_global_commands, sync_guild_commands
+proyecto-luna/main.py:62:        removed = await clear_global_commands(bot)
+proyecto-luna/cogs/admin.py:37:from utils.command_sync import clear_global_commands, sync_guild_commands
+proyecto-luna/cogs/admin.py:431:                removed = await clear_global_commands(self.bot)
+proyecto-luna/utils/command_sync.py:27:async def clear_global_commands(bot) -> int:
+```
+
+### Logs de arranque confirmados (lunabot-vnic)
+
+```
+Jul 13 06:00:42  INFO:root:Bot conectado como LUNA BOT#0861
+Jul 13 06:03:49  INFO:utils.command_sync:Comandos globales eliminados de Discord: 46
+Jul 13 06:03:49  INFO:root:Comandos globales eliminados de Discord: 46. El autocompletado de / queda definido solo por cada servidor.
+Jul 13 06:03:52  INFO:root:Comandos filtrados por módulo sincronizados en 6 servidores.
+```
+
+**Nota:** el borrado de 46 globales tardó ~3 minutos (06:00:42 → 06:03:49) porque la API elimina
+cada comando de forma individual. En reinicios futuros el número será `0` o muy bajo y el arranque
+será mucho más rápido.
+
+### Estado final
+
+| Ítem | Estado |
+|------|--------|
+| Comandos globales en Discord | **0** (46 eliminados en primer arranque con fix) |
+| Sync por guild (6 servidores) | **OK** |
+| Filtrado por módulos desactivados | **OK** |
+| Código en producción | **Actualizado** (`server-oracle` @ `32c6d07`) |
+| Incidencia | **Cerrada** |
+
+### Commits involucrados
+
+| Commit | Descripción |
+|--------|-------------|
+| `1ac1c93` | Fix: `clear_global_commands()`, cambios en `main.py` y `admin.py` |
+| `32c6d07` | Documentación inicial de la bitácora |
+
+---
+
+## Guía operativa — qué usar en el día a día
+
+### Comandos que SÍ usas normalmente
+
+| Comando | Para qué |
+|---------|----------|
+| `/togglemodulo <módulo>` | Activar/desactivar un módulo en el servidor actual |
+| `/config module <módulo> enable\|disable` | Igual, con acción explícita |
+| `/modulos` | Ver qué módulos están activos o inactivos |
+
+`/togglemodulo` y `/config module` **ya re-sincronizan** los comandos de ese servidor
+automáticamente. No hace falta ejecutar nada más después.
+
+Al **reiniciar el bot** (`systemctl restart lunabot`), `on_ready()` borra globales (si quedan)
+y sincroniza todos los servidores. Tampoco hace falta `/sync` manual.
+
+### Comandos de mantenimiento (solo si hay problema)
+
+| Comando | Cuándo usarlo | Cuándo NO usarlo |
+|---------|---------------|------------------|
+| `/limpiarsync` | Comandos duplicados o lista incorrecta en **un** servidor | Después de cada `/togglemodulo` |
+| `/sync guild_id:current` | Igual que limpiarsync: re-sync de **este** servidor | Uso rutinario |
+| `/sync` (sin parámetros) | Emergencia: borrar globales + re-sync de **todos** los servidores | Uso diario; es lento (~3 min si hay globales) |
+
+### Flujo recomendado
+
+```
+Uso normal:        /togglemodulo  o  /config module
+Un servidor raro:  /limpiarsync
+Todo el bot raro:  /sync  (sin parámetros) + reinicio si persiste
+Despliegue nuevo:  git pull → systemctl restart lunabot → revisar journalctl
+```
+
+---
+
+## Flujo de despliegue estándar (para futuros cambios)
+
+```bash
+# En PC local (rama server-oracle)
+git add .
+git commit -m "descripción del cambio"
+git push origin server-oracle
+
+# En servidor Oracle
+cd ~/luna-bot/eve-bot
+git status                    # debe estar limpio o solo modules.json modificado
+git stash push -m "modules" proyecto-luna/modules.json   # si modules.json está modificado
+git pull origin server-oracle
+git stash pop                 # recuperar modules.json de producción
+grep -n "clear_global_commands" proyecto-luna/main.py   # u otra verificación según el cambio
+sudo systemctl restart lunabot
+sudo journalctl -u lunabot -f
+```
+
+**Reglas:**
+
+1. No editar `.py` directamente en el servidor.
+2. No usar `/sync` con código viejo (mensaje *"46 comandos globalmente"* = código antiguo).
+3. `modules.json` puede diferir en producción; usar `stash` antes del pull si está modificado.
+
+---
+
+## Resumen ejecutivo del incidente
+
+**Problema:** comandos de módulos desactivados seguían en el autocompletado de `/`.
+
+**Causa:** coexistían comandos globales (~46) y comandos por guild filtrados. Discord muestra
+la unión de ambos. `/sync` con código viejo volvía a registrar los globales.
+
+**Solución:** eliminar comandos globales de Discord y usar solo sync por guild filtrado por módulo.
+
+**Despliegue:** bloqueado inicialmente por cambios locales en el servidor; resuelto con
+`git restore` + `git stash` + `git pull`. Confirmado en producción el 13/07/2026 ~06:03 UTC.
+
+**Estado:** ✅ **Resuelto y verificado en producción.**
+
+---
+
+*Última actualización: 13 de julio de 2026 — incidente cerrado.*
