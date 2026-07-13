@@ -15,7 +15,7 @@ BASE_DIR = Path(__file__).parent
 from config import DISCORD_TOKEN, MODULE_EXTENSIONS
 # database.py inicializa las tablas de SQLite al arrancar
 from database import init_db
-from utils.command_sync import sync_guild_commands
+from utils.command_sync import clear_global_commands, sync_guild_commands
 
 # Logs a nivel INFO: registra eventos importantes sin saturar la consola
 logging.basicConfig(level=logging.INFO)
@@ -56,18 +56,19 @@ async def on_ready():
     """Se ejecuta una sola vez cuando el bot se conecta a Discord."""
     logging.info("Bot conectado como %s", bot.user)
     try:
-        # tree.sync() registra los slash commands en Discord.
-        # Puede tardar hasta 1 hora en propagarse globalmente la primera vez.
-        synced = await bot.tree.sync()
-        logging.info("Slash commands sincronizados correctamente: %d comandos registrados.", len(synced))
-        for cmd in synced:
-            logging.info("Comando sincronizado: /%s", cmd.name)
+        # Los comandos viven solo en memoria (árbol global local). En Discord NO
+        # deben existir comandos globales: si los hay, aparecen en TODOS los
+        # servidores aunque el sync por guild los haya filtrado correctamente.
+        removed = await clear_global_commands(bot)
+        logging.info(
+            "Comandos globales eliminados de Discord: %d. "
+            "El autocompletado de / queda definido solo por cada servidor.",
+            removed,
+        )
     except Exception as error:
-        logging.exception("Error sincronizando los slash commands: %s", error)
+        logging.exception("Error eliminando comandos globales de Discord: %s", error)
 
-    # Ahora que ya existe la copia global, filtramos por servidor: cada guild
-    # recibe solo los comandos de los módulos que tiene activos. Esto no tiene
-    # el retraso de hasta 1 hora del sync global — se aplica casi al instante.
+    # Cada guild recibe solo los comandos de sus módulos activos (instantáneo).
     for guild in bot.guilds:
         await sync_guild_commands(bot, guild)
     logging.info("Comandos filtrados por módulo sincronizados en %d servidores.", len(bot.guilds))

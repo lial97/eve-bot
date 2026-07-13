@@ -24,6 +24,25 @@ MODULE_COG_NAMES = {
 }
 
 
+async def clear_global_commands(bot) -> int:
+    """
+    Elimina todos los slash commands registrados GLOBALMENTE en Discord.
+
+    Usa la API HTTP directamente para no llamar a bot.tree.clear_commands(),
+    porque eso vaciaría el árbol en memoria y copy_global_to() dejaría de
+    tener comandos que copiar a cada guild.
+
+    Discord muestra en el autocompletado la UNIÓN de comandos globales + guild.
+    Si quedan comandos globales vivos, los de módulos desactivados siguen
+    apareciendo aunque el sync por servidor esté correcto.
+  """
+    global_cmds = await bot.http.get_global_commands(bot.application_id)
+    for cmd in global_cmds:
+        await bot.http.delete_global_command(bot.application_id, cmd["id"])
+    logger.info("Comandos globales eliminados de Discord: %d", len(global_cmds))
+    return len(global_cmds)
+
+
 async def sync_guild_commands(bot, guild) -> None:
     """
     Registra en Discord SOLO los comandos de los módulos que están activos

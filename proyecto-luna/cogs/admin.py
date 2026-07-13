@@ -34,7 +34,7 @@ from database import (
 )
 from services.logging_service import LoggingService
 from utils.helpers import format_isk
-from utils.command_sync import sync_guild_commands
+from utils.command_sync import clear_global_commands, sync_guild_commands
 
 
 class ChannelTypeSelect(discord.ui.Select):
@@ -403,13 +403,13 @@ class Admin(commands.Cog):
     @app_commands.command(name="sync")
     @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
-    @app_commands.describe(guild_id="ID del servidor para sincronización local (vacío para global)")
+    @app_commands.describe(guild_id="ID del servidor (vacío = todos los servidores; 'current' = este servidor)")
     async def sync_slash(self, interaction: discord.Interaction, guild_id: str | None = None):
-        """/sync — sincroniza los comandos. Usa guild_id para que sea instantáneo en este servidor.
+        """/sync — re-sincroniza comandos por servidor según módulos activos.
 
-        Al usar guild_id, se aplica el filtrado por módulo de ESE servidor (los módulos
-        desactivados no muestran sus comandos), no una copia cruda de todos los comandos
-        globales — así se mantiene consistente con /togglemodulo y /config module.
+        Ya no registra comandos globales (eso hacía reaparecer comandos de módulos
+        desactivados en todos los servidores). Sin guild_id: limpia globales y
+        re-sincroniza todos los servidores del bot.
         """
         await interaction.response.defer(ephemeral=True)
         try:
@@ -428,9 +428,12 @@ class Admin(commands.Cog):
                     f"✅ Comandos sincronizados localmente en **{guild.name}** (según sus módulos activos). Son instantáneos.",
                     ephemeral=True)
             else:
-                synced = await self.bot.tree.sync()
+                removed = await clear_global_commands(self.bot)
+                for guild in self.bot.guilds:
+                    await sync_guild_commands(self.bot, guild)
                 await interaction.followup.send(
-                    f"✅ Se han sincronizado {len(synced)} comandos globalmente. La propagación puede tardar hasta 1 hora.",
+                    f"✅ Eliminados {removed} comandos globales. "
+                    f"Re-sincronizados {len(self.bot.guilds)} servidores según sus módulos activos.",
                     ephemeral=True)
         except Exception as e:
             await interaction.followup.send(f"❌ Error al sincronizar: {e}", ephemeral=True)
