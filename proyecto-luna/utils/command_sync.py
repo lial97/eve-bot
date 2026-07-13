@@ -1,0 +1,68 @@
+import logging
+
+from database import is_module_enabled
+
+logger = logging.getLogger(__name__)
+
+# Mapea cada nombre de módulo (los mismos de modules.json / guild_modules) al
+# nombre de la(s) clase(s) Cog que lo implementan. Un módulo puede tener más
+# de un Cog (ej. "eve_online" agrupa 4 cogs distintos en cogs/eve_online/).
+# Si agregas un módulo nuevo, agrégalo aquí también o sus comandos nunca se
+# ocultarán correctamente cuando el módulo esté desactivado en un servidor.
+MODULE_COG_NAMES = {
+    "admin": ["Admin"],
+    "welcome": ["Welcome"],
+    "moderation": ["Moderation"],
+    "roles": ["Roles"],
+    "prestige": ["PrestigeCog"],
+    "timestamps": ["Timestamps"],
+    "music": ["Music"],
+    "eve_online": ["Zkill", "Prices", "EventsEve", "FitAdvisor"],
+    "autorole": ["AutoRole"],
+    "lunagg": ["LunaGG"],
+    "donate": ["Donate"],
+}
+
+
+async def sync_guild_commands(bot, guild) -> None:
+    """
+    Registra en Discord SOLO los comandos de los módulos que están activos
+    para ESTE servidor específico. Antes, los 46 comandos se registraban
+    globalmente para todos los servidores por igual: aunque un módulo
+    estuviera desactivado en un servidor, su comando seguía apareciendo en
+    el autocompletado de "/" (solo se bloqueaba al intentar usarlo).
+
+    Cómo funciona:
+    1. copy_global_to() copia el árbol completo de comandos globales como una
+       "capa" propia para este guild (independiente de la copia global).
+    2. Por cada módulo desactivado en este guild, se eliminan de esa copia
+       los comandos que pertenecen a sus Cogs — así ya no aparecen en Discord
+       para ESTE servidor, sin afectar a los demás.
+    3. sync(guild=guild) sube esa copia filtrada. A diferencia del sync
+       global (que puede tardar hasta 1 hora en propagarse), un sync por
+       guild se aplica casi al instante.
+
+    Se debe llamar: al iniciar el bot (para cada guild), al entrar a un
+    servidor nuevo, y cada vez que /togglemodulo o /config module cambian
+    el estado de un módulo para un guild.
+    """
+    try:
+        bot.tree.clear_commands(guild=guild)
+        bot.tree.copy_global_to(guild=guild)
+
+        for module_name, cog_names in MODULE_COG_NAMES.items():
+            if is_module_enabled(guild.id, module_name):
+                continue  # Módulo activo: sus comandos se quedan tal cual
+
+            for cog_name in cog_names:
+                cog = bot.get_cog(cog_name)
+                if cog is None:
+                    continue
+                for command in cog.get_app_commands():
+                    bot.tree.remove_command(command.name, guild=guild)
+
+        await bot.tree.sync(guild=guild)
+    except Exception:
+        # Un fallo al sincronizar un guild puntual no debe tumbar el bot
+        # ni impedir que se sincronicen los demás servidores.
+        logger.exception("Error sincronizando comandos por-guild para %s (%s)", guild.name, guild.id)

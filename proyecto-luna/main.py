@@ -15,6 +15,7 @@ BASE_DIR = Path(__file__).parent
 from config import DISCORD_TOKEN, MODULE_EXTENSIONS
 # database.py inicializa las tablas de SQLite al arrancar
 from database import init_db
+from utils.command_sync import sync_guild_commands
 
 # Logs a nivel INFO: registra eventos importantes sin saturar la consola
 logging.basicConfig(level=logging.INFO)
@@ -63,6 +64,19 @@ async def on_ready():
             logging.info("Comando sincronizado: /%s", cmd.name)
     except Exception as error:
         logging.exception("Error sincronizando los slash commands: %s", error)
+
+    # Ahora que ya existe la copia global, filtramos por servidor: cada guild
+    # recibe solo los comandos de los módulos que tiene activos. Esto no tiene
+    # el retraso de hasta 1 hora del sync global — se aplica casi al instante.
+    for guild in bot.guilds:
+        await sync_guild_commands(bot, guild)
+    logging.info("Comandos filtrados por módulo sincronizados en %d servidores.", len(bot.guilds))
+
+
+@bot.event
+async def on_guild_join(guild: discord.Guild):
+    """Cuando el bot entra a un servidor nuevo, le registra sus comandos (todos los módulos activos por defecto)."""
+    await sync_guild_commands(bot, guild)
 
 
 async def main():

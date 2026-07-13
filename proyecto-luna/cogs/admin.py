@@ -34,6 +34,7 @@ from database import (
 )
 from services.logging_service import LoggingService
 from utils.helpers import format_isk
+from utils.command_sync import sync_guild_commands
 
 
 class ChannelTypeSelect(discord.ui.Select):
@@ -406,10 +407,9 @@ class Admin(commands.Cog):
     async def sync_slash(self, interaction: discord.Interaction, guild_id: str | None = None):
         """/sync — sincroniza los comandos. Usa guild_id para que sea instantáneo en este servidor.
 
-        ADVERTENCIA: usar guild_id crea una copia LOCAL de los comandos en ese servidor,
-        separada de la copia global. Si luego solo sincronizas globalmente, ese servidor
-        queda con comandos duplicados (uno global + uno local congelado). Usa guild_id
-        solo en tu servidor de pruebas y limpia con /limpiarsync antes de dejarlo en paz.
+        Al usar guild_id, se aplica el filtrado por módulo de ESE servidor (los módulos
+        desactivados no muestran sus comandos), no una copia cruda de todos los comandos
+        globales — así se mantiene consistente con /togglemodulo y /config module.
         """
         await interaction.response.defer(ephemeral=True)
         try:
@@ -423,10 +423,9 @@ class Admin(commands.Cog):
                     await interaction.followup.send("❌ Servidor no encontrado.", ephemeral=True)
                     return
 
-                self.bot.tree.copy_global_to(guild=guild)
-                synced = await self.bot.tree.sync(guild=guild)
+                await sync_guild_commands(self.bot, guild)
                 await interaction.followup.send(
-                    f"✅ Sincronizados {len(synced)} comandos localmente en **{guild.name}**. Son instantáneos.",
+                    f"✅ Comandos sincronizados localmente en **{guild.name}** (según sus módulos activos). Son instantáneos.",
                     ephemeral=True)
             else:
                 synced = await self.bot.tree.sync()
@@ -441,11 +440,13 @@ class Admin(commands.Cog):
     @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(guild_id="ID del servidor a limpiar (vacío para el servidor actual)")
     async def limpiarsync_slash(self, interaction: discord.Interaction, guild_id: str | None = None):
-        """/limpiarsync — borra la copia LOCAL de comandos de un servidor (fix para comandos duplicados).
+        """/limpiarsync — reconstruye la copia LOCAL de comandos de un servidor (fix para comandos duplicados).
 
         Corrige el bug de comandos duplicados en el selector "/" causado por haber usado
-        /sync con un guild_id anteriormente. Borra la copia local congelada de ese
-        servidor y vuelve a sincronizar, dejando solo los comandos globales vigentes.
+        /sync con un guild_id anteriormente. Reconstruye la copia local desde cero y
+        vuelve a aplicar el filtrado por módulo de ESE servidor (no la deja en blanco,
+        porque desde que existe el filtrado por módulo, la copia local de cada guild
+        es justamente lo que hace que los módulos desactivados no muestren sus comandos).
         """
         await interaction.response.defer(ephemeral=True)
         try:
@@ -458,11 +459,9 @@ class Admin(commands.Cog):
                 await interaction.followup.send("❌ Servidor no encontrado.", ephemeral=True)
                 return
 
-            self.bot.tree.clear_commands(guild=guild)
-            synced = await self.bot.tree.sync(guild=guild)
+            await sync_guild_commands(self.bot, guild)
             await interaction.followup.send(
-                f"✅ Copia local de comandos eliminada en **{guild.name}**. "
-                f"Ahora solo quedan los {len(synced)} comandos globales. "
+                f"✅ Comandos de **{guild.name}** reconstruidos según sus módulos activos. "
                 f"Si siguen apareciendo duplicados en el cliente, cierra y vuelve a abrir Discord.",
                 ephemeral=True,
             )
@@ -484,10 +483,13 @@ class Admin(commands.Cog):
         current_state = is_module_enabled(interaction.guild.id, normalized)
         new_state = not current_state
         toggle_guild_module(interaction.guild.id, normalized, new_state)
-        
+
+        await interaction.response.defer(ephemeral=True)
+        await sync_guild_commands(self.bot, interaction.guild)
+
         estado = "activado" if new_state else "desactivado"
-        await interaction.response.send_message(
-            f"Módulo `{normalized}` {estado} para este servidor.",
+        await interaction.followup.send(
+            f"Módulo `{normalized}` {estado} para este servidor. Sus comandos ya se actualizaron en Discord.",
             ephemeral=True,
         )
 
@@ -691,9 +693,13 @@ class Admin(commands.Cog):
 
         desired_state = action.value == "enable"
         toggle_guild_module(interaction.guild.id, normalized, desired_state)
-        
-        await interaction.response.send_message(
-            f"Módulo **{normalized}** {'activado' if desired_state else 'desactivado'} para este servidor.",
+
+        await interaction.response.defer(ephemeral=True)
+        await sync_guild_commands(self.bot, interaction.guild)
+
+        await interaction.followup.send(
+            f"Módulo **{normalized}** {'activado' if desired_state else 'desactivado'} para este servidor. "
+            f"Sus comandos ya se actualizaron en Discord.",
             ephemeral=True)
 
     @config.command(name="automod_setup")
