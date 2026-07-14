@@ -5,6 +5,78 @@ Complementa a `vitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-13 — Eliminar enable/disable redundantes por módulo
+
+### Motivo
+
+Tras el fix de sync por guild (comandos solo visibles si el módulo está activo),
+los comandos `enable`/`disable` **dentro** de cada módulo quedaron redundantes y
+a veces peligrosos:
+
+- Si el módulo está **apagado**, esos comandos **no aparecen** → no sirven para
+  reactivar.
+- Si el módulo está **encendido**, duplican `/togglemodulo` / `/config module`.
+- Algunos (`/prestige enable`, `/lunagg enable`) cambiaban la DB **sin** llamar a
+  `sync_guild_commands`, dejando el autocompletado de Discord desincronizado.
+
+### Criterio elegido (versión “simple”)
+
+Un solo interruptor de módulo por servidor: `GuildModule` vía `/togglemodulo`.
+
+| Sistema | Regla nueva |
+|---------|-------------|
+| Bienvenida | Envía si módulo ON **y** hay `welcome_channel` (sin `welcome_enabled`) |
+| Prestigio | Puntúa si módulo ON (sin `prestige_enabled`) |
+| LunaGG | Solo `/lol`, `/tft`, `/pubg`; sin grupo `/lunagg` |
+| AutoRole | Se **mantiene** `/autorole disable` (limpia el rol, no apaga el módulo) |
+
+Las columnas `welcome_enabled` y `prestige_enabled` **siguen en** `database.py`
+(esquema legacy) pero **ya no se leen ni escriben** en el flujo activo.
+
+### Archivos tocados
+
+| Archivo | Cambio |
+|---------|--------|
+| `cogs/welcome.py` | Quitados `/welcome enable\|disable`. `on_member_join` solo mira canal. `/welcome reset` limpia `welcome_channel` + mensaje. |
+| `cogs/prestige.py` | Quitados `/prestige enable\|disable`. `on_message` solo mira `is_module_enabled`. Queda `/prestige status`. |
+| `cogs/lunaGG.py` | Eliminado grupo `lunagg_admin`. `interaction_check` simplificado (sin bypass). |
+| `cogs/admin.py` | `/config show` ya no muestra “Bienvenida Activa” / “Prestigio Activo”. Helper legado `_show_config` alineado. |
+| `documentacion/manual-de-usuario.md` | Documentación de comandos actualizada. |
+
+### Comandos canónicos para activar/desactivar módulos
+
+```
+/togglemodulo <módulo>
+/config module <módulo> enable|disable
+/modulos
+```
+
+### Efecto en datos existentes (migración de comportamiento)
+
+| Antes | Después del deploy |
+|-------|--------------------|
+| Módulo welcome ON, canal OK, `welcome_enabled=0` | **Empieza a enviar** bienvenidas |
+| Módulo prestige ON, `prestige_enabled=0` | **Empieza a sumar** puntos por mensaje |
+| Sin canal de bienvenida | Sigue sin enviar (correcto) |
+| Módulo OFF vía `/togglemodulo` | Sin cambio; comandos ocultos |
+
+### Verificación post-deploy
+
+1. Reiniciar bot → `on_ready()` re-sincroniza guilds.
+2. `/togglemodulo welcome off` → desaparecen `/welcome …`.
+3. `/togglemodulo welcome on` → vuelven; **no** deben existir `enable`/`disable`.
+4. `/welcome set_channel` + join de prueba → mensaje enviado.
+5. Mismo patrón con `prestige` y `lunagg` (`/lol` etc. sin `/lunagg`).
+6. `/autorole disable` sigue quitando el rol configurado.
+7. `/config show` sin campos de flags viejos.
+8. Si un cliente muestra comandos fantasma → `/limpiarsync`.
+
+### Estado
+
+Implementado en rama `server-oracle` (pendiente de commit/deploy a Oracle).
+
+---
+
 ## 2026-07-13 — Fix: comandos de módulos desactivados seguían apareciendo en `/`
 
 ### Problema reportado

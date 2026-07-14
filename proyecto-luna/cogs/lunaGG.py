@@ -1,11 +1,9 @@
 import logging
-from pathlib import Path
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
-from database import toggle_guild_module
 from utils.checks import check_module_enabled
 
 from utils.riot_api import get_lol_profile, get_tft_profile, RiotAPIError, REGION_CHOICES
@@ -13,19 +11,19 @@ from utils.pubg_api import get_pubg_profile, PUBGAPIError, SHARD_CHOICES
 
 logger = logging.getLogger(__name__)
 
+
 class LunaGG(commands.Cog):
     """
     Módulo LunaGG para consultar estadísticas de League of Legends, TFT y PUBG.
+
+    Activar/desactivar el módulo completo: /togglemodulo lunagg
+    (ya no existe /lunagg enable|disable).
     """
 
     def __init__(self, bot):
         self.bot = bot
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        # Los comandos del grupo lunagg_admin (enable/disable) deben permitirse siempre 
-        # para que el admin pueda activar el módulo si está desactivado.
-        if interaction.command.root_parent and interaction.command.root_parent.name == "lunagg":
-            return True
         return await check_module_enabled(interaction, "lunagg")
 
     # --- Comandos Públicos ---
@@ -52,7 +50,7 @@ class LunaGG(commands.Cog):
     ):
         await interaction.response.defer(ephemeral=False)
         region_value = region.value if region else "na"
-        
+
         try:
             platform = REGION_CHOICES.get(region_value, "na1")
             profile = await get_lol_profile(usuario, platform)
@@ -168,19 +166,6 @@ class LunaGG(commands.Cog):
             logger.exception("Error en /pubg (usuario=%s)", usuario)
             await interaction.followup.send("❌ Error inesperado consultando el perfil de PUBG.")
 
-    # --- Gestión Administrativa ---
-
-    lunagg_admin = app_commands.Group(name="lunagg", description="Administración del módulo LunaGG", default_permissions=discord.Permissions(administrator=True))
-
-    @lunagg_admin.command(name="enable", description="Activa el módulo LunaGG para este servidor")
-    async def enable_lunagg(self, interaction: discord.Interaction):
-        toggle_guild_module(interaction.guild.id, "lunagg", True)
-        await interaction.response.send_message("✅ Módulo **LunaGG** activado para este servidor.", ephemeral=True)
-
-    @lunagg_admin.command(name="disable", description="Desactiva el módulo LunaGG para este servidor")
-    async def disable_lunagg(self, interaction: discord.Interaction):
-        toggle_guild_module(interaction.guild.id, "lunagg", False)
-        await interaction.response.send_message("✅ Módulo **LunaGG** desactivado para este servidor.", ephemeral=True)
 
 async def setup(bot):
     await bot.add_cog(LunaGG(bot))

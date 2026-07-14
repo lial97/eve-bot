@@ -37,14 +37,17 @@ Solo administradores del servidor.
 
 ## 3. Bienvenida (`/welcome`)
 
+El módulo se activa/desactiva con `/togglemodulo welcome`.
+Si el módulo está activo **y** hay un canal configurado, se envían mensajes
+automáticamente. No hay `/welcome enable` ni `/welcome disable`.
+
 | Comando | Qué hace |
 |---|---|
-| `/welcome enable` / `disable` | Activa/desactiva el mensaje de bienvenida automático. |
-| `/welcome set_channel <canal>` | Define el canal donde se publica la bienvenida. |
+| `/welcome set_channel <canal>` | Define el canal (con canal + módulo activo = bienvenidas activas). |
 | `/welcome set_message <mensaje>` | Personaliza el texto del mensaje. |
 | `/welcome preview` | Muestra cómo se vería el mensaje sin publicarlo de verdad. |
 | `/welcome status` | Muestra la configuración actual. |
-| `/welcome reset` | Restaura el mensaje predeterminado. |
+| `/welcome reset` | Limpia canal y mensaje (deja de enviar hasta volver a configurar canal). |
 
 ## 4. Moderación
 
@@ -80,6 +83,9 @@ instante — no hace falta esperar a la próxima revisión.
 
 ## 6. Prestigio
 
+El módulo se activa/desactiva con `/togglemodulo prestige`.
+No hay `/prestige enable` ni `/prestige disable`.
+
 | Comando | Qué hace |
 |---|---|
 | `/prestigio [miembro]` | Muestra los puntos de prestigio de alguien (o los tuyos si no especificas). |
@@ -87,6 +93,7 @@ instante — no hace falta esperar a la próxima revisión.
 | `/prestigioup <miembro> <puntos> [razón]` | Otorga prestigio manualmente (admin). |
 | `/prestigiodown <miembro> [razón]` | Penaliza a un usuario (admin). |
 | `/prestigioreset <miembro>` | Reinicia el prestigio de alguien a 0 (admin). |
+| `/prestige status` | Confirma que el módulo está activo en este servidor (admin). |
 
 ## 7. Utilidades
 
@@ -145,12 +152,14 @@ Automático — no requiere comando. El bot publica noticias nuevas de EVE Onlin
 
 ## 10. LunaGG — perfiles de otros juegos
 
+El módulo se activa/desactiva con `/togglemodulo lunagg` (o `/config module lunagg`).
+No existe `/lunagg enable` / `disable`.
+
 | Comando | Qué hace |
 |---|---|
 | `/lol <usuario> [región]` | Perfil de League of Legends. `usuario` en formato `Nombre#TAG`. |
 | `/tft <usuario> [región]` | Perfil de Teamfight Tactics, mismo formato de usuario. |
 | `/pubg <usuario> [región]` | Perfil de PUBG (nombre exacto de jugador). |
-| `/lunagg enable` / `disable` | Activa/desactiva el módulo (admin). |
 
 **Nota:** requiere `RIOT_API_KEY` y `PUBG_API_KEY` configuradas para funcionar.
 
@@ -160,7 +169,7 @@ Automático — no requiere comando. El bot publica noticias nuevas de EVE Onlin
 |---|---|
 | `/autorole set <@rol>` | Define el rol que se asigna automáticamente a nuevos miembros. |
 | `/autorole view` | Muestra el rol configurado actualmente. |
-| `/autorole disable` | Desactiva la asignación automática. |
+| `/autorole disable` | Quita el rol configurado (no apaga el módulo; para eso usa `/togglemodulo autorole`). |
 
 ## 12. Preguntas frecuentes
 

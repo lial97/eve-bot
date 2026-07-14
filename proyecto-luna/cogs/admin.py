@@ -543,10 +543,9 @@ class Admin(commands.Cog):
         embed.add_field(name="Canal de logs de config", value=fmt_ch(config.config_logs_channel), inline=True)
         embed.add_field(name="Canal de logs de admin", value=fmt_ch(config.admin_logs_channel), inline=True)
 
-        # Módulo de Bienvenida
+        # Módulo de Bienvenida — "activo" = canal configurado (sin flag welcome_enabled)
         if is_active("welcome"):
             embed.add_field(name="Canal de bienvenida", value=fmt_ch(config.welcome_channel), inline=True)
-            embed.add_field(name="Bienvenida Activa", value=fmt_bool(config.welcome_enabled), inline=True)
 
         # Módulo de Moderación
         if is_active("moderation"):
@@ -579,9 +578,8 @@ class Admin(commands.Cog):
         if is_active("autorole"):
             embed.add_field(name="Rol auto-asignado", value=fmt_role(config.role_auto_assign), inline=True)
 
-        # Módulo de Prestigio
-        if is_active("prestige"):
-            embed.add_field(name="Prestigio Activo", value=fmt_bool(config.prestige_enabled), inline=True)
+        # Prestigio: el estado real ya está en "Módulos del Bot" abajo
+        # (antes leía prestige_enabled, flag eliminado del flujo).
 
         # Módulos del Bot (siempre se muestran la lista completa ✅/❌)
         module_list = []
@@ -889,7 +887,6 @@ class Admin(commands.Cog):
         embed.add_field(name="Rol inactivo", value=str(config.role_inactive or "No configurado"), inline=False)
         embed.add_field(name="Rol cuenta nueva", value=str(config.role_new_account or "No configurado"), inline=False)
         embed.add_field(name="Rol auto-asignado", value=str(config.role_auto_assign or "No configurado"), inline=False)
-        embed.add_field(name="Bienvenida Activa", value="Sí" if config.welcome_enabled else "No", inline=False)
         await ctx.send(embed=embed)
 
     async def _set_setting(self, ctx: commands.Context, category: str, setting: str, value: str):
