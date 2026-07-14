@@ -3,6 +3,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from database import get_or_create_guild_config, update_guild_config
+from services.logging_service import LoggingService
 
 DEFAULT_WELCOME_MESSAGE = (
     "Para continuar debes:\n\n"
@@ -85,6 +86,13 @@ class Welcome(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     async def set_message(self, interaction: discord.Interaction, mensaje: str):
         update_guild_config(interaction.guild.id, welcome_message=mensaje)
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Configuración de Bienvenida: Mensaje",
+            "Se ha actualizado el mensaje de bienvenida.",
+            discord.Color.blue(),
+            interaction.user
+        )
         await interaction.response.send_message("✅ Mensaje de bienvenida actualizado.", ephemeral=True)
 
     @welcome_group.command(name="set_channel", description="Configura el canal donde se enviará el mensaje de bienvenida")
@@ -92,18 +100,39 @@ class Welcome(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     async def set_channel(self, interaction: discord.Interaction, canal: discord.TextChannel):
         update_guild_config(interaction.guild.id, welcome_channel=canal.id)
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Configuración de Bienvenida: Canal",
+            f"El canal de bienvenida ha sido cambiado a {canal.mention}.",
+            discord.Color.blue(),
+            interaction.user
+        )
         await interaction.response.send_message(f"✅ Canal de bienvenida establecido en {canal.mention}.", ephemeral=True)
 
     @welcome_group.command(name="enable", description="Activa el sistema de bienvenida")
     @app_commands.default_permissions(administrator=True)
     async def enable(self, interaction: discord.Interaction):
         update_guild_config(interaction.guild.id, welcome_enabled=1)
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Configuración de Bienvenida: Activada",
+            "El sistema de bienvenida ha sido activado.",
+            discord.Color.green(),
+            interaction.user
+        )
         await interaction.response.send_message("✅ Sistema de bienvenida activado.", ephemeral=True)
 
     @welcome_group.command(name="disable", description="Desactiva el sistema de bienvenida")
     @app_commands.default_permissions(administrator=True)
     async def disable(self, interaction: discord.Interaction):
         update_guild_config(interaction.guild.id, welcome_enabled=0)
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Configuración de Bienvenida: Desactivada",
+            "El sistema de bienvenida ha sido desactivado.",
+            discord.Color.red(),
+            interaction.user
+        )
         await interaction.response.send_message("✅ Sistema de bienvenida desactivado.", ephemeral=True)
 
     @welcome_group.command(name="status", description="Muestra la configuración actual de bienvenida")
@@ -126,6 +155,13 @@ class Welcome(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     async def reset(self, interaction: discord.Interaction):
         update_guild_config(interaction.guild.id, welcome_message=None, welcome_enabled=0)
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Configuración de Bienvenida: Reiniciada",
+            "La configuración de bienvenida ha sido restaurada a los valores por defecto.",
+            discord.Color.orange(),
+            interaction.user
+        )
         await interaction.response.send_message("✅ Configuración de bienvenida restaurada a los valores por defecto (desactivado y mensaje original).", ephemeral=True)
 
     @welcome_group.command(name="preview", description="Muestra una vista previa del mensaje de bienvenida")

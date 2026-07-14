@@ -1,6 +1,7 @@
 import discord
 import logging
 from repositories.guild_settings_repository import GuildSettingsRepository
+from services.logging_service import LoggingService
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,7 @@ class AutoRoleService:
         return True, "✅ El AutoRol ha sido desactivado."
 
     @staticmethod
-    async def assign_role_to_member(member: discord.Member):
+    async def assign_role_to_member(member: discord.Member, bot: discord.Client):
         """
         Logic for assigning the configured role to a new member.
         Called on member join event.
@@ -91,5 +92,13 @@ class AutoRoleService:
         try:
             await member.add_roles(role, reason="AutoRol: Nuevo miembro unido.")
             logger.info("[AutoRole] Assigned %s to %s in %s", role.name, member.name, guild.name)
+            
+            await LoggingService.log_action(
+                bot, guild,
+                "AutoRol: Rol Asignado",
+                f"Se ha asignado automáticamente el rol {role.mention} al nuevo miembro.",
+                discord.Color.blue(),
+                member
+            )
         except Exception as e:
             logger.exception("[AutoRole] Error assigning role to %s: %s", member.name, e)

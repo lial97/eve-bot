@@ -44,14 +44,6 @@ class AutoRole(commands.Cog):
         success, message = await AutoRoleService.disable_auto_role(interaction.guild)
         await interaction.response.send_message(message, ephemeral=True)
 
-    @commands.Cog.listener()
-    async def on_member_join(self, member: discord.Member):
-        """
-        Evento que se dispara cuando un miembro entra al servidor.
-        Asigna el rol configurado si existe.
-        """
-        await AutoRoleService.assign_role_to_member(member)
-
 async def setup(bot: commands.Bot):
     """Función obligatoria para cargar el cog en el bot."""
     await bot.add_cog(AutoRole(bot))
