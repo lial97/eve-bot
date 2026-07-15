@@ -86,9 +86,10 @@ Ubicación: `proyecto-luna/.env` (nunca lo subas a un repositorio).
 | Variable | Necesaria para |
 |---|---|
 | `EVE_CORP_ID` | Funciones que referencien tu corporación por ID |
-| `ANTHROPIC_API_KEY` | Módulo `fit_advisor` (`/fit`) |
+| `ANTHROPIC_API_KEY` | Fit advisor dentro de `eve_online` (`/fit`) |
 | `RIOT_API_KEY` | Módulo `lunagg`, comandos `/lol` y `/tft` |
 | `PUBG_API_KEY` | Módulo `lunagg`, comando `/pubg` |
+| `PAYPAL_DONATE_URL` | Módulo `donate`, comando `/donate` (tiene un placeholder por defecto) |
 
 ### Canales y roles (IDs de Discord)
 
@@ -135,8 +136,8 @@ Con `pip` tradicional:
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-pip install -r proyecto-luna/requerimientos.txt
+pip install -r requerimientos.txt
 ```
 
-Ver la Guía de Instalación para el paso a paso completo, incluyendo la
-configuración del `.env` y la obtención de cada API key.
+Ver la Guía de Instalación (`guia-instalacion.md`) para el paso a paso completo,
+incluyendo la configuración del `.env` y la obtención de cada API key.

@@ -1,7 +1,8 @@
 # Guía de Instalación — Luna Bot
 
 Guía paso a paso para dejar el bot corriendo desde cero. Para la lista completa de
-requisitos, ver `requerimientos-sistema.md`.
+requisitos, ver `requerimientos-sistema.md`. Índice de toda la documentación:
+`../README.md`.
 
 ## Paso 1 — Instalar software del sistema
 
@@ -28,6 +29,7 @@ Descomprime el proyecto o clónalo, de forma que quede así:
 ```
 eve-bot/
 ├── proyecto-luna/
+├── documentacion/
 ├── pyproject.toml
 ├── uv.lock
 └── requerimientos.txt
@@ -50,7 +52,7 @@ uv sync
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate          # en Windows: .venv\Scripts\activate
-pip install -r proyecto-luna/requerimientos.txt
+pip install -r requerimientos.txt
 ```
 
 ## Paso 4 — Crear el bot en Discord
@@ -96,6 +98,9 @@ RIOT_API_KEY=
 
 # --- LunaGG: PUBG (opcional) ---
 PUBG_API_KEY=
+
+# --- Donaciones (opcional) ---
+PAYPAL_DONATE_URL=https://paypal.me/TU_LINK_AQUI
 ```
 
 Los canales y roles (`CHANNEL_*`, `ROLE_*`) **no hace falta ponerlos aquí** — se
@@ -135,10 +140,15 @@ en `true` salvo los que dependan de una API key que aún no tengas configurada
     "music": { "enabled": true },
     "eve_online": { "enabled": true },
     "autorole": { "enabled": true },
-    "lunagg": { "enabled": false }
+    "lunagg": { "enabled": false },
+    "donate": { "enabled": true }
   }
 }
 ```
+
+`modules.json` controla qué cogs se **cargan al arrancar**. Activar o desactivar
+un módulo **por servidor** se hace después con `/togglemodulo` (sincroniza los
+slash commands de ese guild al momento).
 
 ## Paso 7 — Arrancar el bot
 
@@ -159,7 +169,8 @@ INFO:root:Cargado módulo: welcome
 INFO:discord.client:logging in using static token
 INFO:discord.gateway:Shard ID None has connected to Gateway
 INFO:root:Bot conectado como TuBot#1234
-INFO:root:Slash commands sincronizados correctamente: N comandos registrados.
+INFO:root:Comandos globales eliminados de Discord: N
+INFO:root:Comandos filtrados por módulo sincronizados en X servidores.
 ```
 
 Si ves errores en vez de esto, ve a la sección de Troubleshooting más abajo.
@@ -224,7 +235,8 @@ el bot después de cambiarlo (o usa `/recargar <módulo>` en caliente).
 ### Un mismo comando aparece duplicado en el selector `/`
 
 Ejecuta `/limpiarsync` en ese servidor (requiere admin). Ver `arquitectura.md`
-sección 13 para el detalle de por qué pasa esto.
+sección 3 para el detalle de por qué pasa esto (unión de comandos globales +
+por guild).
 
 ### zKill responde con error 403
 
@@ -242,6 +254,10 @@ Confirma que `ffmpeg -version` funciona en la misma terminal/usuario donde corre
 el bot. Si el bot corre como servicio (systemd, Docker, etc.), FFmpeg debe estar
 accesible en el `PATH` de ese contexto, no solo en tu sesión de usuario normal.
 
+En un VPS / Oracle Cloud (IP de datacenter), YouTube suele exigir además cookies
+de una cuenta dedicada y el runtime `deno`. Ver la guía de mantenimiento:
+`../operaciones/guia-mantenimiento-bot.md`.
+
 ### `/precio` o `/lol`/`/tft`/`/pubg` no encuentran nada
 
 - `/precio`: el nombre debe ser el nombre exacto del item en el juego.
@@ -253,6 +269,7 @@ accesible en el `PATH` de ese contexto, no solo en tu sesión de usuario normal.
 
 - Haz respaldo periódico de `proyecto-luna/bot.db` — es la única copia de toda
   la configuración, warnings, prestigio y watchlists. No hay respaldo automático.
+  Ver `../operaciones/guia-publicacion.md` sección 2.
 - Si cambias `.env`, reinicia el bot (las variables se leen solo al arrancar).
 - Antes de un despliegue importante, valida sintaxis de todos los cogs:
   ```bash

@@ -1,12 +1,36 @@
-# Vitácora de Versiones — Luna Bot
+# Bitácora de Versiones — Luna Bot
 
 Registro cronológico de cambios. Los números de versión son informativos
 (el proyecto no publica releases formales todavía) — lo importante es el orden
 y el contenido de cada entrada.
 
+Complementa a `bitacora.md` (detalle día a día).
+
 ---
 
-## v0.7.0 — Fase 2: Ayuda dinámica y pulido de UX (actual)
+## v0.8.0 — Sync por guild, donate y pulido de módulos (actual)
+
+### Añadido
+- Módulo `donate`: comando `/donate` con link de PayPal (`PAYPAL_DONATE_URL`).
+- `utils/command_sync.py`: `clear_global_commands()` + `sync_guild_commands()`
+  para que cada servidor solo vea los comandos de sus módulos activos.
+
+### Cambiado
+- Los slash commands **ya no se registran como globales** en Discord. Al
+  arrancar se borran los globales y se sincroniza por guild. Motivo: Discord
+  muestra la unión global + guild, y módulos apagados seguían apareciendo en `/`.
+- `/sync` sin parámetros: borra globales + re-sync de todos los servidores
+  (emergencia). Con `guild_id`: solo ese servidor.
+- Quitados `enable`/`disable` redundantes dentro de welcome, prestige y lunagg —
+  el interruptor canónico es `/togglemodulo` / `/config module`.
+
+### Operaciones
+- En Oracle Cloud, la música (YouTube) requiere cookies de cuenta dedicada +
+  `deno` + descarga a archivo temporal (ver guía de mantenimiento).
+
+---
+
+## v0.7.0 — Fase 2: Ayuda dinámica y pulido de UX
 
 ### Añadido
 - `/ayuda` reescrito para ser **100% dinámico**: se genera recorriendo los

@@ -1,7 +1,9 @@
 # Bitácora de cambios — Luna Bot
 
 Registro detallado de cada modificación al código, con contexto, motivo y pasos de verificación.
-Complementa a `vitacora-de-versiones.md` (resumen por versión).
+Complementa a `bitacora-de-versiones.md` (resumen por versión).
+
+Índice de documentación: [`../README.md`](../README.md).
 
 ---
 
@@ -41,7 +43,7 @@ Las columnas `welcome_enabled` y `prestige_enabled` **siguen en** `database.py`
 | `cogs/prestige.py` | Quitados `/prestige enable\|disable`. `on_message` solo mira `is_module_enabled`. Queda `/prestige status`. |
 | `cogs/lunaGG.py` | Eliminado grupo `lunagg_admin`. `interaction_check` simplificado (sin bypass). |
 | `cogs/admin.py` | `/config show` ya no muestra “Bienvenida Activa” / “Prestigio Activo”. Helper legado `_show_config` alineado. |
-| `documentacion/manual-de-usuario.md` | Documentación de comandos actualizada. |
+| `documentacion/usuario/manual-de-usuario.md` | Documentación de comandos actualizada. |
 
 ### Comandos canónicos para activar/desactivar módulos
 

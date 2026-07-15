@@ -543,7 +543,7 @@ const CONFIG = {
   INVITE_URL: "https://discord.com/oauth2/authorize?client_id=TU_CLIENT_ID&permissions=TU_PERMISOS&scope=bot%20applications.commands",
   SUPPORT_SERVER_URL: "https://discord.gg/TU_INVITE_DE_SOPORTE",
   GITHUB_URL: "https://github.com/tu-usuario/eve-bot",
-  DOCS_URL: "https://github.com/tu-usuario/eve-bot/blob/main/guia-instalacion.md",
+  DOCS_URL: "https://github.com/tu-usuario/eve-bot/blob/main/documentacion/desarrollo/guia-instalacion.md",
   TOS_URL: "https://github.com/tu-usuario/eve-bot/blob/main/terminos-de-servicio.md",
   PRIVACY_URL: "https://github.com/tu-usuario/eve-bot/blob/main/politica-de-privacidad.md",
 };
@@ -572,6 +572,7 @@ const MODULES = [
   { name: "EVE Online", desc: "zKill, precios de mercado, noticias oficiales y asesor de fits.", icon: "orbit" },
   { name: "Auto-rol", desc: "Asignación automática de un rol a nuevos miembros.", icon: "tag" },
   { name: "LunaGG", desc: "Perfiles de League of Legends, TFT y PUBG, estilo OP.GG.", icon: "game" },
+  { name: "Donaciones", desc: "Link de PayPal para apoyar el mantenimiento del bot.", icon: "star" },
 ];
 
 const ICONS = {
@@ -644,6 +645,7 @@ const CMD_GROUPS = [
     ["/timestamp", "Genera un timestamp con formato de Discord."],
     ["/inactividad", "Fuerza la revisión de miembros inactivos."],
     ["/autorole set", "Configura el rol automático para nuevos miembros."],
+    ["/donate", "Muestra el link de PayPal para apoyar el bot."],
   ]},
 ];
 
