@@ -1,5 +1,6 @@
 import logging
 
+from config import OWNER_GUILD_ID
 from database import is_module_enabled
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,10 @@ MODULE_COG_NAMES = {
     "lunagg": ["LunaGG"],
     "donate": ["Donate"],
 }
+
+# Comandos del cog Owner: viven en el árbol en memoria, pero en Discord solo
+# se suben al guild OWNER_GUILD_ID. Así nadie más los ve en el autocompletado.
+OWNER_ONLY_COMMANDS = ("broadcast",)
 
 
 async def clear_global_commands(bot) -> int:
@@ -88,6 +93,19 @@ async def sync_guild_commands(bot, guild) -> None:
                         command.name,
                         "OK" if removed else "NO ENCONTRADO EN EL ÁRBOL DEL GUILD",
                     )
+
+        # Owner-only: quitar de todos los guilds excepto OWNER_GUILD_ID.
+        # Si OWNER_GUILD_ID no está en .env, no se publica en ninguno.
+        for command_name in OWNER_ONLY_COMMANDS:
+            if OWNER_GUILD_ID is not None and guild.id == OWNER_GUILD_ID:
+                continue
+            removed = bot.tree.remove_command(command_name, guild=guild)
+            logger.info(
+                "[sync-debug] %s: owner-only '%s' -> %s",
+                guild.name,
+                command_name,
+                "ocultado" if removed else "no estaba",
+            )
 
         synced = await bot.tree.sync(guild=guild)
         logger.info(

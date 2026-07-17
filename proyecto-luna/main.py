@@ -119,6 +119,14 @@ async def main():
             # Un módulo roto no detiene el bot; los demás siguen cargando
             logging.exception("Error al cargar el módulo %s: %s", module_name, error)
 
+    # Cog del dueño (/broadcast): siempre cargado, no pasa por modules.json.
+    # En Discord solo se publica en OWNER_GUILD_ID (ver command_sync).
+    try:
+        await bot.load_extension("cogs.owner")
+        logging.info("Cargado cog owner (comandos privados del dueño)")
+    except Exception as error:
+        logging.exception("Error al cargar cogs.owner: %s", error)
+
     await bot.start(DISCORD_TOKEN)
 
 

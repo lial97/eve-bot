@@ -16,6 +16,31 @@ load_dotenv(Path(__file__).parent / ".env")
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
 
 # ----------------------------------------------------------------
+#  DUEÑO DEL BOT (comandos privados tipo /broadcast)
+# ----------------------------------------------------------------
+
+# Tu Discord user ID (clic derecho en tu avatar con Modo desarrollador → Copiar ID).
+# Solo ese/esos IDs pueden ejecutar comandos owner-only. administrator NO basta.
+def _parse_owner_ids() -> frozenset[int]:
+    ids: set[int] = set()
+    single = os.getenv("OWNER_ID", "").strip()
+    if single:
+        ids.add(int(single))
+    for part in os.getenv("OWNER_IDS", "").split(","):
+        part = part.strip()
+        if part:
+            ids.add(int(part))
+    return frozenset(ids)
+
+
+OWNER_IDS = _parse_owner_ids()
+
+# Servidor donde Discord muestra /broadcast en el autocompletado.
+# En el resto de guilds el comando NO se sincroniza (nadie lo ve).
+# Clic derecho en el icono del servidor → Copiar ID de servidor.
+OWNER_GUILD_ID = int(os.getenv("OWNER_GUILD_ID")) if os.getenv("OWNER_GUILD_ID") else None
+
+# ----------------------------------------------------------------
 #  IDENTIFICACIÓN ANTE APIs EXTERNAS
 # ----------------------------------------------------------------
 
