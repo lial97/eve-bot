@@ -54,6 +54,7 @@ class ChannelTypeSelect(discord.ui.Select):
             discord.SelectOption(label="config_logs", description="Canal de logs de configuración",
                                  value="config_logs"),
             discord.SelectOption(label="admin_logs", description="Canal de logs de administración", value="admin_logs"),
+            discord.SelectOption(label="social", description="Canal de redes sociales", value="social"),
         ]
         super().__init__(placeholder="Selecciona el tipo de canal a configurar...", min_values=1, max_values=1,
                          options=options)
@@ -117,6 +118,7 @@ class ChannelSelect(discord.ui.Select):
             "announcements": "announcements_channel",
             "config_logs": "config_logs_channel",
             "admin_logs": "admin_logs_channel",
+            "social": "social_channel",
         }
         key_name = key_map.get(self.channel_type)
         if key_name is None:
@@ -566,6 +568,14 @@ class Admin(commands.Cog):
                             value=f"{fmt_bool(config.zkill_show_kills)} / {fmt_bool(config.zkill_show_losses)}",
                             inline=True)
 
+        if is_active("social"):
+            embed.add_field(name="Canal de redes sociales", value=fmt_ch(config.social_channel), inline=True)
+            embed.add_field(
+                name="Rol alertas sociales",
+                value=fmt_role(config.social_role) if hasattr(config, "social_role") else "No configurado",
+                inline=True,
+            )
+
         # Roles (se muestran si los módulos correspondientes están activos)
         if is_active("moderation"):
             embed.add_field(name="Rol verificado", value=fmt_role(config.role_verified), inline=True)
@@ -611,6 +621,7 @@ class Admin(commands.Cog):
         app_commands.Choice(name="Canal de anuncios", value="announcements"),
         app_commands.Choice(name="Canal de logs de configuración", value="config_logs"),
         app_commands.Choice(name="Canal de logs de administración", value="admin_logs"),
+        app_commands.Choice(name="Canal de redes sociales", value="social"),
     ])
     async def config_channel(self, interaction: discord.Interaction, channel_type: app_commands.Choice[str],
                              destination: discord.TextChannel):
@@ -627,6 +638,7 @@ class Admin(commands.Cog):
             "announcements": "announcements_channel",
             "config_logs": "config_logs_channel",
             "admin_logs": "admin_logs_channel",
+            "social": "social_channel",
         }
         key_name = key_map.get(channel_type.value)
         update_guild_config(interaction.guild.id, **{key_name: destination.id})

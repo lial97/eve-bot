@@ -22,6 +22,7 @@ MODULE_COG_NAMES = {
     "autorole": ["AutoRole"],
     "lunagg": ["LunaGG"],
     "donate": ["Donate"],
+    "social": ["Social"],
 }
 
 # Comandos del cog Owner: viven en el árbol en memoria, pero en Discord solo
@@ -84,7 +85,12 @@ async def sync_guild_commands(bot, guild) -> None:
                 if cog is None:
                     logger.info("[sync-debug]   cog '%s' NO encontrado (bot.get_cog devolvió None)", cog_name)
                     continue
-                app_cmds = cog.get_app_commands()
+                # get_app_commands() omite el grupo raíz de GroupCog (parent != None
+                # en los hijos). Hay que incluir cog.app_command para quitar /social etc.
+                app_cmds = list(cog.get_app_commands())
+                root_group = getattr(cog, "app_command", None)
+                if root_group is not None and root_group not in app_cmds:
+                    app_cmds.append(root_group)
                 logger.info("[sync-debug]   cog '%s' encontrado, comandos: %s", cog_name, [c.name for c in app_cmds])
                 for command in app_cmds:
                     removed = bot.tree.remove_command(command.name, guild=guild)

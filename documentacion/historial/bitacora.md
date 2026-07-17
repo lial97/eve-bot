@@ -811,5 +811,426 @@ Comparar tiempos entre `bestaudio` y `worstaudio` da una idea real de cuánto se
 
 ---
 
-*Última actualización: 13 de julio de 2026 — logs mejorados + guía de latencia de música documentada.*
+## 2026-07-16 — `/broadcast`: anuncios del dueño a todos los servidores
+
+### Contexto
+
+Idea #6 de `ideas/analisis-ideas.txt` (“Anuncios a todos los servidores”).
+Útil solo como herramienta del dueño del bot (mantenimiento, changelog), no
+como módulo público: si cualquier admin pudiera spamear N servidores, Discord
+y la reputación del bot lo pagarían.
+
+### Requisitos acordados
+
+- Solo el dueño puede **ver** y **usar** el comando.
+- Al ejecutarlo, el bot envía el mensaje al canal de **anuncios** ya configurado
+  por cada guild (`GuildConfig.announcements_channel`, vía `/config channel` →
+  announcements).
+- Respetar rate limits (pausa entre guilds).
+- Resumen de a cuántos llegó / falló u omitió.
+
+### Por qué no basta `administrator`
+
+`@app_commands.checks.has_permissions(administrator=True)` lo pasaría **cualquier
+admin de cualquier servidor**. La restricción real es comparar
+`interaction.user.id` con `OWNER_ID` / `OWNER_IDS` del `.env`.
+
+Además, para que el comando **no aparezca** en el autocompletado de otros
+servidores, no se sincroniza en esos guilds: solo en `OWNER_GUILD_ID`.
+
+### Diseño implementado
+
+| Pieza | Detalle |
+|-------|---------|
+| Cog | `cogs/owner.py` — **no** va en `modules.json`; `main.py` lo carga siempre |
+| Comando | `/broadcast mensaje:<texto>` |
+| Visibilidad | `utils/command_sync.py` → `OWNER_ONLY_COMMANDS = ("broadcast",)`; se quita de todos los guilds excepto `OWNER_GUILD_ID` |
+| Permiso real | `@app_commands.check(is_bot_owner)` en `utils/checks.py` |
+| Config | `OWNER_ID`, `OWNER_GUILD_ID` (opcional `OWNER_IDS`) en `config.py` / `.env` |
+| Confirmación | Vista con botones “Enviar a todos” / “Cancelar” (evita disparos accidentales) |
+| Envío | Recorre `bot.guilds`; lee `announcements_channel`; `asyncio.sleep(1.2)` entre guilds |
+| Feedback | Followup ephemeral: OK vs fallos/omitidos (sin canal, canal inválido, sin permiso, etc.) |
+
+### Archivos tocados
+
+| Archivo | Cambio |
+|---------|--------|
+| `cogs/owner.py` | Nuevo: `/broadcast` + confirmación + loop de envío |
+| `main.py` | `load_extension("cogs.owner")` tras los módulos de `modules.json` |
+| `config.py` | `OWNER_IDS`, `OWNER_GUILD_ID` |
+| `utils/checks.py` | `is_bot_owner` |
+| `utils/command_sync.py` | Filtrado owner-only al sync por guild |
+| `proyecto-luna/.env` | Placeholders `OWNER_ID` / `OWNER_GUILD_ID` |
+| `contexto/contexto-proyecto.txt` | Notas para agentes Cursor |
+
+### Cómo activarlo en producción
+
+1. Rellenar en `.env`:
+   - `OWNER_ID` = Discord user ID del dueño (Modo desarrollador → Copiar ID).
+   - `OWNER_GUILD_ID` = ID del servidor donde el dueño verá `/broadcast`.
+2. Reiniciar el bot (systemd: `sudo systemctl restart lunabot`).
+3. En ese servidor: `/broadcast mensaje:...` → confirmar.
+4. Cada guild destino debe tener canal de anuncios configurado; si no, se omite.
+
+### Verificación
+
+1. En un guild **distinto** de `OWNER_GUILD_ID`, `/broadcast` **no** debe salir en `/`.
+2. En el guild dueño, solo el user de `OWNER_ID` puede confirmar/usar; otro usuario falla el check.
+3. Guilds con `announcements_channel` reciben el texto; el resto aparecen en “Fallos/omitidos”.
+4. El resumen ephemeral muestra conteos coherentes.
+
+### Estado
+
+Implementado en código local (pendiente de commit/deploy a Oracle si aplica).
+No es un módulo toggleable por servidor: es herramienta del dueño.
+
+---
+
+## 2026-07-16 — Plan: módulo de anuncios de redes (Twitch / YouTube) — sin código aún
+
+### Contexto
+
+Idea #1 de `ideas/analisis-ideas.txt` (“Anuncios de redes”). Prioridad media;
+vale la pena si hay streamers/creadores en la comunidad. En esta sesión se
+**planificó** la integración; **no se escribió código** del módulo.
+
+Encaja con patrones ya existentes:
+
+- Watchlist por guild → como zKill (`ZkillWatchlist`).
+- Tarea periódica → canal configurado → como `events_eve` (RSS EVE).
+- Mejora respecto a `events_eve`: deduplicar en **SQLite** (hoy `seen_links` solo
+  está en memoria y se pierde al reiniciar).
+
+### Objetivo
+
+Cada servidor elige qué cuentas Twitch/YouTube vigilar y en qué canal avisar.
+El bot detecta “en vivo” / “vídeo nuevo” y publica un embed, sin spam duplicado.
+
+### Encaje en la arquitectura Luna
+
+| Pieza | Propuesta |
+|-------|-----------|
+| Módulo | `social` (o `stream_alerts`) en `modules.json` + cog propio |
+| On/off por guild | `/togglemodulo` / `guild_modules` como el resto |
+| Watchlist | Tabla de suscripciones por `guild_id` + plataforma |
+| Destino | Canal propio `social_channel` en `GuildConfig` (no reutilizar `announcements`: ya lo usan EVE y `/broadcast`) |
+| Dedupe | Tabla `SocialSeen` en `bot.db` |
+| Helpers | `utils/twitch_api.py`, RSS/YouTube en utils |
+
+No meterlo dentro de `eve_online` ni de `admin`: es comunidad/entretenimiento, opcional.
+
+### Modelos de datos previstos
+
+**`SocialSubscription`**
+
+- `guild_id`, `platform` (`twitch` \| `youtube`), `external_id`, `display_name`
+- Unique: `(guild_id, platform, external_id)`
+- Twitch: guardar `user_id` Helix (estable), no solo el nick.
+- YouTube: guardar channel ID (`UC…`).
+
+**`SocialSeen`**
+
+- Preferible por guild: unique `(guild_id, platform, event_id)`
+- Ejemplos de `event_id`: `stream:<stream_id>`, `video:<videoId>`
+
+**`GuildConfig`**
+
+- Nueva columna `social_channel` (BigInteger)
+
+Opcional más adelante: mensaje custom, rol a mencionar, filtros “solo live / solo VOD”.
+
+### Comandos previstos (slash)
+
+Grupo `/social` (admin del servidor):
+
+- `/social channel set|view`
+- `/social twitch add|remove|list`
+- `/social youtube add|remove|list`
+- `/social status` (módulo + canal + nº de suscripciones)
+
+### Twitch — dos fases
+
+| Fase | Enfoque | Notas |
+|------|---------|--------|
+| **A (inicio)** | Polling Helix cada 2–3 min | `TWITCH_CLIENT_ID` + `TWITCH_CLIENT_SECRET` → token app; `GET /streams?user_id=…` en batch; anunciar solo si el `stream_id` es nuevo en `SocialSeen` |
+| **B (después)** | EventSub `stream.online` | Requiere URL HTTPS pública; más instantáneo; polling como fallback |
+
+Para Luna en Oracle: **empezar por A**. EventSub cuando el hosting 24/7 y la red estén estables.
+
+### YouTube — RSS primero
+
+- Feed: `https://www.youtube.com/feeds/videos.xml?channel_id=UC…`
+- Loop cada **5–10 min** (más lento que Twitch).
+- Deduplicar por `yt:videoId` en `SocialSeen`.
+- Sin API key al inicio. Data API v3 solo si hace falta resolver `@handle` o filtros avanzados.
+
+### Flujo runtime previsto
+
+```
+cada N minutos (o webhook Twitch en fase B)
+  → unión de IDs a vigilar (todos los guilds)
+  → consulta Twitch / RSS YouTube
+  → eventos nuevos
+  → por cada guild suscrito a ese creator:
+        si módulo social ON + social_channel OK + no visto
+          → embed → guardar SocialSeen
+  → respetar rate limit / sleep
+```
+
+Un solo loop global (como zKill), no un loop por guild. Filtrar con
+`is_module_enabled(guild_id, "social")`.
+
+### Embeds mínimos
+
+- **Twitch:** título, juego, URL `twitch.tv/…`, thumbnail, “En vivo”.
+- **YouTube:** título, URL del vídeo, thumbnail, nombre del canal.
+
+### Fases de implementación (cuando se codee)
+
+| Fase | Qué | Esfuerzo orientativo |
+|------|-----|----------------------|
+| 0 | Cerrar decisiones (abajo) | — |
+| 1 | DB + `/social channel` + entrada en `modules.json` / `MODULE_EXTENSIONS` / `command_sync` | ~½ día |
+| 2 | Twitch polling + add/remove/list + embeds | ~1–1.5 días |
+| 3 | YouTube RSS + mismos comandos | ~½–1 día |
+| 4 | Límites por guild, logs, pruebas multi-servidor | ~½ día |
+| 5 | EventSub Twitch (opcional) | ~1–2 días extra |
+
+Recomendación de producto: **Twitch primero**; YouTube enseguida si hay creadores de VOD.
+
+### Riesgos y reglas
+
+- Cuotas Twitch: batch de user_ids; intervalo ≥ 2 min; no un request por canal.
+- Spam al reiniciar: `SocialSeen` en DB (no copiar el patrón solo-memoria de `events_eve`).
+- Falsos positivos: solo transición a “online” (nuevo `stream_id`), no cada poll.
+- Secretos en `.env`, nunca en git.
+- Límite sugerido: máx. N suscripciones por guild (ej. 5 Twitch + 5 YouTube).
+- Módulo apagado → no enviar aunque queden filas en la watchlist.
+
+### Decisiones pendientes antes de codear
+
+1. ¿Canal propio `social_channel` o reutilizar `announcements`? → **recomendado: propio**.
+2. ¿v1 solo Twitch o Twitch + YouTube juntos?
+3. ¿Mencionar un rol al anunciar? (sí / no / después).
+4. ¿Máximo de suscripciones por servidor?
+
+### Estado
+
+**Solo plan documentado en su momento.** Implementación completada el
+2026-07-17 — ver entrada siguiente en esta bitácora.
+Fuente de producto: `ideas/analisis-ideas.txt` §1.
+
+---
+
+## 2026-07-17 — Módulo `social` implementado (Twitch / YouTube / Kick)
+
+### Contexto
+
+Continuación del plan del 2026-07-16 (entrada anterior en esta bitácora).
+En la sesión previa se había empezado la infraestructura (DB / config /
+`modules.json` / admin parcial) y se cortó la conversación. Esta sesión
+**completó e implementó** el módulo: helpers de API, cog con comandos slash,
+polling global, dedupe en SQLite y registro de credenciales.
+
+Fuente de producto: `ideas/analisis-ideas.txt` §1 (“Anuncios de redes”).
+Encaje: watchlist por guild (como zKill) + tarea periódica → canal (como
+`events_eve`), con dedupe persistente (mejora respecto a `seen_links` en memoria).
+
+### Decisiones cerradas (antes pendientes)
+
+| Tema | Decisión |
+|------|----------|
+| Canal destino | Propio: `GuildConfig.social_channel` (no reutilizar `announcements`) |
+| Plataformas v1 | Twitch + YouTube + **Kick** juntos |
+| Mención de rol | Después (no en v1) |
+| Límite | 5 suscripciones **por plataforma** y por guild (`SOCIAL_MAX_PER_PLATFORM = 5`) |
+| Watchlist | SQLite por guild vía `/social … add`; **nunca** nicks/URLs de creadores en `.env` |
+| `.env` | Solo Client ID/Secret (o API key) de las **apps del bot** |
+| Twitch fase A/B | Solo polling Helix (fase A). EventSub queda pendiente |
+| YouTube | RSS primero; Data API v3 opcional solo para resolver `@handle` |
+
+### Inventario de archivos tocados
+
+#### Archivos nuevos
+
+| Archivo | Rol |
+|---------|-----|
+| `proyecto-luna/cogs/social.py` | Cog `Social` (GroupCog): comandos + loops de polling + embeds |
+| `proyecto-luna/utils/twitch_api.py` | App token Helix, resolver login, `GET /streams` en batch |
+| `proyecto-luna/utils/youtube_rss.py` | RSS Atom del canal, scrape/`@handle`, seed de video IDs |
+| `proyecto-luna/utils/kick_api.py` | App token Kick, resolver slug, livestreams por user id |
+
+#### Archivos modificados
+
+| Archivo | Cambio |
+|---------|--------|
+| `proyecto-luna/database.py` | Columna `GuildConfig.social_channel`; modelos `SocialSubscription`, `SocialSeen`; helpers CRUD + `is_social_seen` / `mark_social_seen`; migración `ALTER TABLE` para `social_channel`; constante `SOCIAL_MAX_PER_PLATFORM` |
+| `proyecto-luna/config.py` | `TWITCH_CLIENT_ID/SECRET`, `KICK_CLIENT_ID/SECRET`, `YOUTUBE_API_KEY` (opcional); `MODULE_EXTENSIONS["social"] = "cogs.social"` |
+| `proyecto-luna/modules.json` | Entrada `"social": { "enabled": true, "category": "entretenimiento" }` |
+| `proyecto-luna/utils/command_sync.py` | `MODULE_COG_NAMES["social"] = ["Social"]`; fix GroupCog: al desactivar módulo también se quita `cog.app_command` (antes `get_app_commands()` devolvía `[]` y `/social` seguía visible) |
+| `proyecto-luna/cogs/admin.py` | Select UI + `/config channel` choice + key_map + `/config show` field para `social` → `social_channel` |
+| `proyecto-luna/.env` | Placeholders de keys sociales (no commitear este archivo) |
+| `documentacion/historial/bitacora.md` | Esta entrada |
+
+No se tocó `main.py`: el módulo se carga solo vía `modules.json` + `MODULE_EXTENSIONS`.
+
+### Modelos de datos (SQLite / `bot.db`)
+
+**`GuildConfig.social_channel`** (`BIGINT`, nullable)
+Canal de Discord donde se publican las alertas de este guild.
+
+**`social_subscriptions`** (`SocialSubscription`)
+
+| Columna | Uso |
+|---------|-----|
+| `guild_id` | Servidor dueño de la suscripción |
+| `platform` | `twitch` \| `youtube` \| `kick` |
+| `external_id` | ID estable (Helix user_id, `UC…`, Kick broadcaster_user_id) |
+| `display_name` | Nombre para mostrar en listados |
+| `login_or_slug` | Nick/slug para URLs de embeds |
+| Unique | `(guild_id, platform, external_id)` |
+
+**`social_seen`** (`SocialSeen`)
+
+| Columna | Uso |
+|---------|-----|
+| `guild_id`, `platform`, `event_id` | Dedupe por servidor |
+| `seen_at` | Timestamp |
+| Unique | `(guild_id, platform, event_id)` |
+
+Ejemplos de `event_id`:
+- Twitch: `stream:<stream_id>`
+- YouTube: `video:<videoId>`
+- Kick: `kick_stream:<id>` (uuid o `user_id:start_time` en fallback)
+
+### Comandos slash (grupo `/social`)
+
+Permisos: administrador del servidor. Check de módulo: `check_module_enabled(..., "social")`.
+
+| Comando | Descripción |
+|---------|-------------|
+| `/social channel set` | Canal de alertas + rol opcional para `{rol}` |
+| `/social channel view` | Muestra canal y rol |
+| `/social status` | Módulo ON/OFF, canal, rol, conteos, estado de keys |
+| `/social media add` | Añade canal: `plataforma` (choices) + `canal` + `mensaje` opcional |
+| `/social media remove` | Quita canal por plataforma + nick/URL |
+| `/social media list` | Lista (filtro opcional por plataforma) |
+
+Alternativa de canal: `/config channel` → “Canal de redes sociales” (mismo campo DB).
+
+Los antiguos `/social twitch|youtube|kick …` se **reemplazaron** por `/social media …`
+(un solo flujo con choices de plataforma).
+
+### Plantillas de mensaje (`custom_message`)
+
+Columna `SocialSubscription.custom_message` (TEXT, nullable). Si es NULL → plantilla
+por defecto según plataforma:
+
+| Plataforma | Default |
+|------------|---------|
+| Twitch / Kick | `{rol} {nombre} está en vivo — {url}` |
+| YouTube | `{rol} {nombre} subió un video nuevo — {url}` |
+
+Variables al publicar:
+
+| Variable | Valor |
+|----------|-------|
+| `{rol}` | Mención del rol de `GuildConfig.social_role` (si no hay, se omite sin hueco) |
+| `{nombre}` | Nombre del creador |
+| `{plataforma}` | Twitch / YouTube / Kick |
+| `{url}` | Link al stream o vídeo |
+| `{juego}` | Juego/categoría (Twitch/Kick); vacío en YouTube |
+
+El parámetro `mensaje` de `/social media add` tiene **autocomplete** que sugiere
+variables y plantillas por defecto (choices de Discord limitan value a 100 chars;
+el texto libre del usuario puede ser más largo, hasta 500 en DB).
+
+El aviso se envía como `content` (plantilla renderizada) + embed enriquecido.
+
+### Runtime (polling)
+
+Un solo loop global por plataforma (no un loop por guild), como zKill:
+
+```
+cada ~2.5 min (Twitch + Kick) / ~8 min (YouTube)
+  → unión de external_ids de todos los guilds
+  → consulta Helix / Kick API / RSS YouTube (batch donde aplica)
+  → por cada evento nuevo y por cada guild suscrito:
+        si módulo social ON + social_channel OK + event_id no en SocialSeen
+          → embed → mark_social_seen
+```
+
+**Seed al añadir:** si el streamer ya está en vivo o el canal de YouTube ya tiene
+vídeos, se marcan como vistos **sin anunciar**, para no spamear al suscribir.
+
+**Spam al reiniciar:** `SocialSeen` persiste en SQLite (a diferencia de
+`events_eve.seen_links` en memoria).
+
+### Credenciales (`.env` del bot)
+
+| Plataforma | Variables | Obligatoria | Dónde crear |
+|------------|-----------|-------------|-------------|
+| Twitch | `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | Sí para Twitch | https://dev.twitch.tv/console |
+| Kick | `KICK_CLIENT_ID`, `KICK_CLIENT_SECRET` | Sí para Kick | https://kick.com/settings/developer |
+| YouTube | `YOUTUBE_API_KEY` | No | Google Cloud Console (Data API v3); RSS funciona sin ella |
+
+Importante: las **cuentas a vigilar no van en `.env`**. Cada comunidad las
+añade sola con `/social … add`.
+
+### Cómo activar / probar
+
+1. Rellenar keys Twitch (y Kick si aplica) en `proyecto-luna/.env`.
+2. Reiniciar el bot (`systemctl restart lunabot` en Oracle, o proceso local).
+3. En el servidor Discord: activar módulo si hace falta (`/togglemodulo social`).
+4. `/social channel set #canal-alertas [@rol]`.
+5. `/social media add plataforma:YouTube canal:@lial97 mensaje:{rol} {nombre} acaba de subir…`
+6. Comprobar `/social status` y `/social media list`.
+7. Reiniciar el bot y verificar que **no** re-anuncia el mismo stream/vídeo.
+
+### Pendiente opcional (no hecho)
+
+- EventSub Twitch `stream.online` (fase B; necesita URL HTTPS pública)
+- Editar plantilla de una suscripción ya existente (`/social media edit`)
+- Filtros solo-live vs VOD
+- Actualizar `contexto/contexto-proyecto.txt` y manual de usuario cuando se
+  despliegue a producción
+
+### Estado
+
+Implementado en código local (archivos nuevos + diffs listados arriba),
+incluyendo plantillas personalizadas y `/social media` unificado (2026-07-17).
+Pendiente de commit/deploy a Oracle y de rellenar keys reales en `.env`.
+Módulo `social` aparece con `enabled: true` en `modules.json`.
+
+---
+
+## 2026-07-17 (bis) — Plantillas personalizadas + `/social media`
+
+### Qué cambió respecto a la entrada anterior del mismo día
+
+| Antes | Ahora |
+|-------|-------|
+| `/social twitch\|youtube\|kick add\|remove\|list` | `/social media add\|remove\|list` con `plataforma` (choices) |
+| Solo embed, sin texto custom | `content` desde plantilla + embed |
+| Sin rol de mención | `GuildConfig.social_role` vía `/social channel set … rol:` |
+| — | `SocialSubscription.custom_message` + autocomplete de variables |
+
+### Archivos tocados en este incremento
+
+| Archivo | Cambio |
+|---------|--------|
+| `database.py` | `social_role`, `custom_message`; migraciones ALTER; `add_social_subscription(..., custom_message=)` |
+| `cogs/social.py` | Grupo `media`, `render_social_message`, autocomplete, announce con content |
+| `cogs/admin.py` | `/config show` muestra rol de alertas sociales |
+| `bitacora.md` | Esta nota |
+
+### Ejemplo
+
+```
+/social media add plataforma:YouTube canal:@lial97 mensaje:{rol} {nombre} acaba de subir un video nuevo
+```
+
+---
+
+*Última actualización: 17 de julio de 2026 — social con plantillas + comando /social media.*
 

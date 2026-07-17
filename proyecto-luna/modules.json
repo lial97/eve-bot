@@ -43,6 +43,10 @@
     "donate": {
       "enabled": true,
       "category": "utilidades"
+    },
+    "social": {
+      "enabled": true,
+      "category": "entretenimiento"
     }
   }
 }

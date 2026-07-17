@@ -113,6 +113,24 @@ PUBG_API_KEY = os.getenv("PUBG_API_KEY")
 PAYPAL_DONATE_URL = os.getenv("PAYPAL_DONATE_URL", "https://paypal.me/TU_LINK_AQUI")
 
 # ----------------------------------------------------------------
+#  REDES SOCIALES (módulo social: Twitch / YouTube / Kick)
+# ----------------------------------------------------------------
+# Solo credenciales de apps aquí. Las cuentas a vigilar las elige cada
+# servidor con /social … y se guardan en SQLite (NO en este .env).
+
+# Twitch Helix — https://dev.twitch.tv/console
+TWITCH_CLIENT_ID = os.getenv("TWITCH_CLIENT_ID")
+TWITCH_CLIENT_SECRET = os.getenv("TWITCH_CLIENT_SECRET")
+
+# Kick Public API — https://kick.com/settings/developer
+KICK_CLIENT_ID = os.getenv("KICK_CLIENT_ID")
+KICK_CLIENT_SECRET = os.getenv("KICK_CLIENT_SECRET")
+
+# YouTube Data API v3 — OPCIONAL. El RSS funciona sin key; la key solo
+# ayuda a resolver @handles si el scrape falla. console.cloud.google.com
+YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+
+# ----------------------------------------------------------------
 #  MÓDULOS (mapeo nombre → ruta del cog)
 # ----------------------------------------------------------------
 
@@ -131,4 +149,5 @@ MODULE_EXTENSIONS = {
     "autorole":   "cogs.autorole",    # Asignación automática de roles a nuevos miembros
     "lunagg":     "cogs.lunaGG",      # Estadísticas de LoL, TFT y PUBG
     "donate":     "cogs.donate",      # Comandos de donación
+    "social":     "cogs.social",      # Alertas Twitch / YouTube / Kick
 }

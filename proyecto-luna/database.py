@@ -3,7 +3,7 @@
 from datetime import datetime
 
 from functools import lru_cache
-from sqlalchemy import BigInteger, Column, DateTime, Float, Integer, String, create_engine
+from sqlalchemy import BigInteger, Column, DateTime, Float, Integer, String, UniqueConstraint, create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from config import DATABASE_URL
@@ -84,6 +84,8 @@ class GuildConfig(Base):
     announcements_channel = Column(BigInteger, nullable=True)   # Anuncios y noticias de EVE
     config_logs_channel = Column(BigInteger, nullable=True)     # Logs de cambios de configuración
     admin_logs_channel = Column(BigInteger, nullable=True)      # Logs detallados para administradores
+    social_channel = Column(BigInteger, nullable=True)          # Alertas Twitch / YouTube / Kick
+    social_role = Column(BigInteger, nullable=True)             # Rol a mencionar en plantillas ({rol})
     
     # Bienvenida personalizada
     welcome_message = Column(String(2000), nullable=True)       # Mensaje personalizado
@@ -182,6 +184,50 @@ class AutoModList(Base):
     guild_id = Column(BigInteger, nullable=False)
     list_type = Column(String(20), nullable=False)  # 'whitelist', 'blacklist', 'scam_word'
     item = Column(String(255), nullable=False)
+
+
+class SocialSubscription(Base):
+    """
+    Tabla: social_subscriptions
+    Cuentas Twitch / YouTube / Kick a vigilar por servidor.
+    external_id es estable (Helix user_id, UC…, Kick broadcaster_user_id).
+    """
+    __tablename__ = "social_subscriptions"
+    __table_args__ = (
+        UniqueConstraint("guild_id", "platform", "external_id", name="uq_social_sub"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    guild_id = Column(BigInteger, nullable=False)
+    platform = Column(String(20), nullable=False)  # twitch | youtube | kick
+    external_id = Column(String(64), nullable=False)
+    display_name = Column(String(255), nullable=True)
+    login_or_slug = Column(String(255), nullable=True)  # nick/slug para URLs de embeds
+    # Plantilla del aviso; NULL = plantilla por defecto de la plataforma.
+    # Variables: {rol} {nombre} {plataforma} {url} {juego}
+    custom_message = Column(String(500), nullable=True)
+
+
+class SocialSeen(Base):
+    """
+    Tabla: social_seen
+    Eventos ya anunciados (o marcados en seed) para no spamear al reiniciar.
+    event_id ej.: stream:123, video:abc, kick_stream:uuid
+    """
+    __tablename__ = "social_seen"
+    __table_args__ = (
+        UniqueConstraint("guild_id", "platform", "event_id", name="uq_social_seen"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    guild_id = Column(BigInteger, nullable=False)
+    platform = Column(String(20), nullable=False)
+    event_id = Column(String(128), nullable=False)
+    seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+# Límite de suscripciones por plataforma y por guild (módulo social).
+SOCIAL_MAX_PER_PLATFORM = 5
 
 
 # ----------------------------------------------------------------
@@ -361,6 +407,141 @@ def toggle_guild_module(guild_id: int, module_name: str, enabled: bool) -> None:
         session.commit()
 
 
+# ----------------------------------------------------------------
+#  FUNCIONES PARA MÓDULO SOCIAL (Twitch / YouTube / Kick)
+# ----------------------------------------------------------------
+
+def count_social_subscriptions(guild_id: int, platform: str) -> int:
+    """Cuenta suscripciones de una plataforma en un guild."""
+    with SessionLocal() as session:
+        return (
+            session.query(SocialSubscription)
+            .filter_by(guild_id=guild_id, platform=platform.lower().strip())
+            .count()
+        )
+
+
+def add_social_subscription(
+    guild_id: int,
+    platform: str,
+    external_id: str,
+    display_name: str | None = None,
+    login_or_slug: str | None = None,
+    custom_message: str | None = None,
+) -> tuple[SocialSubscription | None, str]:
+    """
+    Añade una suscripción social.
+    Retorna (item, status) donde status es: 'ok' | 'exists' | 'limit'.
+    """
+    platform = platform.lower().strip()
+    external_id = str(external_id).strip()
+    if custom_message is not None:
+        custom_message = custom_message.strip() or None
+        if custom_message and len(custom_message) > 500:
+            custom_message = custom_message[:500]
+    with SessionLocal() as session:
+        exists = session.query(SocialSubscription).filter_by(
+            guild_id=guild_id, platform=platform, external_id=external_id
+        ).first()
+        if exists:
+            return exists, "exists"
+
+        count = (
+            session.query(SocialSubscription)
+            .filter_by(guild_id=guild_id, platform=platform)
+            .count()
+        )
+        if count >= SOCIAL_MAX_PER_PLATFORM:
+            return None, "limit"
+
+        item = SocialSubscription(
+            guild_id=guild_id,
+            platform=platform,
+            external_id=external_id,
+            display_name=display_name,
+            login_or_slug=login_or_slug,
+            custom_message=custom_message,
+        )
+        session.add(item)
+        session.commit()
+        session.refresh(item)
+        return item, "ok"
+
+
+def remove_social_subscription(guild_id: int, platform: str, external_id: str) -> bool:
+    """Elimina una suscripción por ID externo. True si se borró."""
+    platform = platform.lower().strip()
+    external_id = str(external_id).strip()
+    with SessionLocal() as session:
+        item = session.query(SocialSubscription).filter_by(
+            guild_id=guild_id, platform=platform, external_id=external_id
+        ).first()
+        if not item:
+            # Fallback: buscar por login_or_slug (case-insensitive)
+            item = (
+                session.query(SocialSubscription)
+                .filter_by(guild_id=guild_id, platform=platform)
+                .filter(SocialSubscription.login_or_slug.ilike(external_id))
+                .first()
+            )
+        if not item:
+            item = (
+                session.query(SocialSubscription)
+                .filter_by(guild_id=guild_id, platform=platform)
+                .filter(SocialSubscription.display_name.ilike(external_id))
+                .first()
+            )
+        if item:
+            session.delete(item)
+            session.commit()
+            return True
+        return False
+
+
+def get_social_subscriptions(
+    guild_id: int | None = None,
+    platform: str | None = None,
+) -> list[SocialSubscription]:
+    """Lista suscripciones. Filtros opcionales por guild y plataforma."""
+    with SessionLocal() as session:
+        q = session.query(SocialSubscription)
+        if guild_id is not None:
+            q = q.filter_by(guild_id=guild_id)
+        if platform is not None:
+            q = q.filter_by(platform=platform.lower().strip())
+        return q.all()
+
+
+def is_social_seen(guild_id: int, platform: str, event_id: str) -> bool:
+    """True si el evento ya fue marcado como visto para ese guild."""
+    with SessionLocal() as session:
+        return (
+            session.query(SocialSeen)
+            .filter_by(
+                guild_id=guild_id,
+                platform=platform.lower().strip(),
+                event_id=event_id,
+            )
+            .first()
+            is not None
+        )
+
+
+def mark_social_seen(guild_id: int, platform: str, event_id: str) -> None:
+    """Marca un evento como visto. Idempotente si ya existe."""
+    platform = platform.lower().strip()
+    with SessionLocal() as session:
+        exists = session.query(SocialSeen).filter_by(
+            guild_id=guild_id, platform=platform, event_id=event_id
+        ).first()
+        if exists:
+            return
+        session.add(
+            SocialSeen(guild_id=guild_id, platform=platform, event_id=event_id)
+        )
+        session.commit()
+
+
 def init_db() -> None:
     """
     Crea todas las tablas definidas en este archivo si aún no existen.
@@ -399,6 +580,9 @@ def init_db() -> None:
             ("guild_config", "automod_score_spam_pattern", "INTEGER DEFAULT 10"),
             ("guild_config", "automod_score_duplicate", "INTEGER DEFAULT 45"),
             ("guild_config", "automod_score_burst", "INTEGER DEFAULT 25"),
+            ("guild_config", "social_channel", "BIGINT"),
+            ("guild_config", "social_role", "BIGINT"),
+            ("social_subscriptions", "custom_message", "TEXT"),
         ]
         
         for table, column, col_type in columns_to_add:
