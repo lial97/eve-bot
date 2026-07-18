@@ -1227,10 +1227,35 @@ Módulo `social` aparece con `enabled: true` en `modules.json`.
 ### Ejemplo
 
 ```
-/social media add plataforma:YouTube canal:@lial97 mensaje:{rol} {nombre} acaba de subir un video nuevo
+/social media add plataforma:YouTube canal:https://www.youtube.com/@lial97 mensaje:{rol} {nombre} acaba de subir un video nuevo
 ```
 
 ---
 
-*Última actualización: 17 de julio de 2026 — social con plantillas + comando /social media.*
+## 2026-07-17 (ter) — YouTube: pegar link del canal (resolución fiable)
+
+### Motivo
+
+Quien no sabe de informática no debería tener que sacar el ID `UC…` a mano.
+`/social media add` ya aceptaba URL/`@handle`, pero el scrape usaba un regex
+genérico `UC…` que podía devolver IDs basura.
+
+### Cambio
+
+| Pieza | Qué hace ahora |
+|-------|----------------|
+| `youtube_rss._scrape_channel_id` | Prioriza `feeds/videos.xml?channel_id=UC…` del HTML (link `rss+xml`); sin fallback genérico |
+| `youtube_rss.resolve_channel` | Tras resolver, exige que el feed RSS responda (título o vídeos) |
+| `/social media add` → `canal` | Texto de ayuda: “Pega el link… el bot lo resuelve solo” |
+| `documentacion/usuario/agregar-canal-youtube.md` | Instructivo: pegar link primero; ver código fuente solo como plan B |
+
+Uso normal:
+
+```
+/social media add plataforma:YouTube canal:https://www.youtube.com/@TuUsuario
+```
+
+---
+
+*Última actualización: 17 de julio de 2026 — resolución YouTube por link + instructivo.*
 

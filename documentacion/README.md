@@ -9,6 +9,7 @@
 | Documento | Para qué |
 |-----------|----------|
 | [manual-de-usuario.md](usuario/manual-de-usuario.md) | Lista detallada de slash commands. Dentro de Discord, `/ayuda` siempre refleja lo activo en tu servidor. |
+| [agregar-canal-youtube.md](usuario/agregar-canal-youtube.md) | Cómo añadir un canal de YouTube a `/social media add` pegando el link (sin tocar código). |
 
 ## Desarrollo e instalación
 

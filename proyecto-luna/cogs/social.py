@@ -273,7 +273,7 @@ class Social(commands.GroupCog, group_name="social"):
     @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(
         plataforma="Plataforma del canal",
-        canal="Nick, @handle, ID o URL del canal",
+        canal="Pega el link de tu canal (o tu @usuario, o el ID) — el bot lo resuelve solo",
         mensaje="Plantilla del aviso (opcional). Variables: {rol} {nombre} {plataforma} {url} {juego}",
     )
     @app_commands.choices(

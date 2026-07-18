@@ -33,8 +33,10 @@ _HANDLE_URL_RE = re.compile(
     re.IGNORECASE,
 )
 _HANDLE_RE = re.compile(r"^@?([\w.-]{3,30})$")
-_CHANNEL_ID_IN_HTML = re.compile(
-    r'(?:channelId["\']?\s*[:=]\s*["\']|(?:itemprop=["\']channelId["\']\s+content=["\']))(UC[\w-]{22})',
+# Preferido: el <link rel="alternate" type="application/rss+xml" … channel_id=UC…>
+# que YouTube incluye en la página del canal (mismo que se encuentra a mano con Ctrl+U).
+_CHANNEL_ID_RSS_LINK = re.compile(
+    r"youtube\.com/feeds/videos\.xml\?channel_id=(UC[\w-]{22})",
     re.IGNORECASE,
 )
 _CHANNEL_ID_META = re.compile(
@@ -43,6 +45,10 @@ _CHANNEL_ID_META = re.compile(
 )
 _CHANNEL_ID_META2 = re.compile(
     r'<meta[^>]+content=["\'](UC[\w-]{22})["\'][^>]+itemprop=["\']channelId["\']',
+    re.IGNORECASE,
+)
+_CHANNEL_ID_IN_HTML = re.compile(
+    r'(?:channelId["\']?\s*[:=]\s*["\']|(?:itemprop=["\']channelId["\']\s+content=["\']))(UC[\w-]{22})',
     re.IGNORECASE,
 )
 
@@ -91,6 +97,11 @@ def parse_youtube_handle(raw: str) -> str | None:
 
 
 async def _scrape_channel_id(session: aiohttp.ClientSession, url: str) -> str | None:
+    """
+    Pide la página pública del canal (equivalente a curl) y extrae el channel ID.
+    Prioridad: link RSS oficial → meta channelId → atributos channelId en HTML.
+    No usa un regex genérico UC… (falsos positivos en páginas de YouTube).
+    """
     try:
         async with session.get(
             url,
@@ -103,13 +114,16 @@ async def _scrape_channel_id(session: aiohttp.ClientSession, url: str) -> str | 
             html = await resp.text()
     except aiohttp.ClientError:
         return None
-    for pattern in (_CHANNEL_ID_META, _CHANNEL_ID_META2, _CHANNEL_ID_IN_HTML):
+    for pattern in (
+        _CHANNEL_ID_RSS_LINK,
+        _CHANNEL_ID_META,
+        _CHANNEL_ID_META2,
+        _CHANNEL_ID_IN_HTML,
+    ):
         m = pattern.search(html)
         if m:
             return m.group(1)
-    # Fallback genérico
-    m = re.search(r"(UC[\w-]{22})", html)
-    return m.group(1) if m else None
+    return None
 
 
 async def _resolve_via_data_api(session: aiohttp.ClientSession, handle: str) -> str | None:
@@ -138,7 +152,8 @@ async def _resolve_via_data_api(session: aiohttp.ClientSession, handle: str) -> 
 async def resolve_channel(session: aiohttp.ClientSession, raw: str) -> dict[str, Any]:
     """
     Acepta channel ID, URL de canal, @handle o URL /@handle /c/ /user/.
-    Retorna {id, display_name, url}.
+    Hace HTTP a la página si hace falta, extrae el ID y verifica el feed RSS.
+    Retorna {id, display_name, url, latest_video_ids}.
     """
     text = (raw or "").strip()
     channel_id = extract_channel_id_literal(text)
@@ -151,24 +166,26 @@ async def resolve_channel(session: aiohttp.ClientSession, raw: str) -> dict[str,
                 channel_id = await _scrape_channel_id(
                     session, f"https://www.youtube.com/@{handle}"
                 )
-        elif "youtube.com" in text.lower():
+        elif "youtube.com" in text.lower() or "youtu.be" in text.lower():
             url = text if text.startswith("http") else f"https://{text}"
             channel_id = await _scrape_channel_id(session, url)
 
     if not channel_id or not _CHANNEL_ID_RE.match(channel_id):
         raise YouTubeAPIError(
-            "No pude resolver ese canal de YouTube. Prueba con el ID (UC…), "
-            "un enlace /channel/UC… o un @handle."
+            "No pude resolver ese canal de YouTube. Pega el link completo del canal "
+            "(p. ej. https://www.youtube.com/@TuUsuario), el ID (UC…) o un @handle."
         )
 
-    display_name = channel_id
-    # Seed generoso: marcar los últimos vídeos del RSS para no spamear al añadir
-    videos = await fetch_channel_videos(session, channel_id, limit=15)
+    # Verificar que el feed exista de verdad (evita IDs basura / falsos positivos).
     feed_title = await _fetch_feed_title(session, channel_id)
-    if feed_title:
-        display_name = feed_title
-    elif videos:
-        display_name = videos[0].get("channel_title") or channel_id
+    videos = await fetch_channel_videos(session, channel_id, limit=15)
+    if not feed_title and not videos:
+        raise YouTubeAPIError(
+            "Encontré un posible ID, pero el feed RSS no responde. "
+            "Comprueba el link del canal o pega el ID UC… a mano."
+        )
+
+    display_name = feed_title or (videos[0].get("channel_title") if videos else None) or channel_id
 
     return {
         "id": channel_id,
