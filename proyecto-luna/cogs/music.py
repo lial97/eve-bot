@@ -38,13 +38,13 @@ YTDL_OPTIONS = {
     # Cookies de una cuenta de YouTube dedicada — necesarias porque el servidor
     # corre en una IP de datacenter (Oracle Cloud) y YouTube bloquea esas IPs
     # con "Sign in to confirm you're not a bot" si no hay sesión.
-    "cookiefile": "/home/ubuntu/luna-bot/eve-bot/proyecto-luna/cookies.txt",
+    "cookiefile": "/home/alexanderlinares_dev/eve-bot/proyecto-luna/cookies.txt",
     # Permite a yt-dlp descargar el script que resuelve el challenge de JS de
     # YouTube (requiere el runtime de JS "deno" instalado en el sistema).
     "remote_components": ["ejs:github"],
     # Ruta explícita al binario de deno — evita depender de que el PATH de la
     # sesión/proceso que corre el bot tenga a ~/.deno/bin agregado.
-    "js_runtimes": {"deno": {"path": "/home/ubuntu/.deno/bin/deno"}},
+    "js_runtimes": {"deno": {"path": "/home/alexanderlinares_dev/.deno/bin/deno"}},
 }
 
 # Opciones para FFmpeg al reproducir un archivo YA DESCARGADO en disco.
