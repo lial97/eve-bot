@@ -83,6 +83,11 @@ def render_social_message(
     Sustituye variables de plantilla y limpia espacios huérfanos
     (p. ej. si {rol} está vacío no deja un hueco raro al inicio).
     """
+    # Si el usuario escribió @{rol} pero rol ya tiene @ (como @everyone)
+    # o es una mención <@&ID>, evitamos el doble @ reemplazando @{rol} primero.
+    # Si rol está vacío, también eliminamos @{rol} para no dejar un @ suelto.
+    template = template.replace("@{rol}", rol or "")
+
     text = (
         template.replace("{rol}", rol or "")
         .replace("{nombre}", nombre or "")
@@ -90,6 +95,9 @@ def render_social_message(
         .replace("{url}", url or "")
         .replace("{juego}", juego or "")
     )
+    # Limpieza final de posibles dobles @ por si acaso
+    text = text.replace("@@everyone", "@everyone").replace("@@here", "@here")
+    
     text = _MULTI_SPACE.sub(" ", text)
     return text.strip()
 
