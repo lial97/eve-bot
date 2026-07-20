@@ -3,7 +3,8 @@
 from datetime import datetime
 
 from functools import lru_cache
-from sqlalchemy import BigInteger, Column, DateTime, Float, Integer, String, UniqueConstraint, create_engine
+from sqlalchemy import BigInteger, Column, DateTime, Float, Integer, String, UniqueConstraint, create_engine, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from config import DATABASE_URL
@@ -137,6 +138,9 @@ class GuildModule(Base):
     pero desactivado para un servidor específico.
     """
     __tablename__ = "guild_modules"
+    __table_args__ = (
+        UniqueConstraint("guild_id", "module_name", name="uq_guild_module"),
+    )
 
     id = Column(Integer, primary_key=True)
     guild_id = Column(BigInteger, nullable=False)
@@ -402,9 +406,21 @@ def toggle_guild_module(guild_id: int, module_name: str, enabled: bool) -> None:
         if entry is None:
             entry = GuildModule(guild_id=guild_id, module_name=module_name, enabled=1 if enabled else 0)
             session.add(entry)
+            try:
+                session.commit()
+            except IntegrityError:
+                # Carrera: otro proceso insertó la misma fila entre el SELECT y el INSERT.
+                session.rollback()
+                entry = session.query(GuildModule).filter_by(
+                    guild_id=guild_id, module_name=module_name
+                ).first()
+                if entry is None:
+                    raise
+                entry.enabled = 1 if enabled else 0
+                session.commit()
         else:
             entry.enabled = 1 if enabled else 0
-        session.commit()
+            session.commit()
 
 
 # ----------------------------------------------------------------
@@ -550,7 +566,7 @@ def init_db() -> None:
     Para agregar una tabla nueva: define la clase aquí y vuelve a correr el bot.
     """
     Base.metadata.create_all(engine)
-    
+
     # Migraciones manuales para columnas que se agregaron después de la creación inicial
     # SQLAlchemy Base.metadata.create_all() NO agrega columnas a tablas existentes.
     with engine.connect() as conn:
@@ -584,16 +600,39 @@ def init_db() -> None:
             ("guild_config", "social_role", "BIGINT"),
             ("social_subscriptions", "custom_message", "TEXT"),
         ]
-        
+
         for table, column, col_type in columns_to_add:
             try:
                 # SQLite no soporta IF NOT EXISTS en ALTER TABLE ADD COLUMN de forma directa
                 # así que intentamos ejecutarlo y capturamos el error si la columna ya existe.
-                # conn.execute() requiere un objeto text() en SQLAlchemy 2.0+
-                from sqlalchemy import text
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}"))
                 conn.commit()
                 print(f"Columna '{column}' agregada a la tabla '{table}'.")
             except Exception:
                 # Si la columna ya existe, SQLite lanzará un error que ignoramos.
                 pass
+
+        # Índice único en guild_modules (guild_id + module_name).
+        # create_all no añade constraints a tablas ya existentes; deduplicamos antes.
+        try:
+            conn.execute(text(
+                """
+                DELETE FROM guild_modules
+                WHERE id NOT IN (
+                    SELECT MAX(id) FROM guild_modules
+                    GROUP BY guild_id, module_name
+                )
+                """
+            ))
+            conn.commit()
+        except Exception:
+            pass
+
+        try:
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_guild_module "
+                "ON guild_modules (guild_id, module_name)"
+            ))
+            conn.commit()
+        except Exception:
+            pass

@@ -46,14 +46,15 @@ eve-bot/
 │   │   ├── autorole_service.py
 │   │   ├── logging_service.py
 │   │   └── prestige_service.py
-│   ├── repositories/          # Acceso a datos encapsulado
-│   │   └── guild_settings_repository.py
 │   └── utils/                 # Helpers y clientes de APIs externas
 │       ├── command_sync.py    # clear_global_commands + sync por guild
 │       ├── checks.py          # check_module_enabled por servidor
 │       ├── eve_api.py         # ESI (EVE) + R2Z2 (zKillboard)
 │       ├── riot_api.py        # Riot Games API (LoL/TFT)
 │       ├── pubg_api.py        # PUBG API
+│       ├── twitch_api.py      # Twitch Helix
+│       ├── kick_api.py        # Kick Public API
+│       ├── youtube_rss.py     # YouTube vía RSS
 │       └── helpers.py
 ├── documentacion/             # Guías (ver documentacion/README.md)
 ├── pyproject.toml / uv.lock   # Dependencias (gestor uv)
@@ -266,8 +267,8 @@ Tareas periódicas activas:
 
 1. El bot recibe un evento (mensaje, comando slash, nuevo miembro).
 2. El cog correspondiente procesa el evento.
-3. Si necesita datos persistentes, consulta `database.py` o un repositorio en
-   `repositories/`.
+3. Si necesita datos persistentes, consulta `database.py`
+   (`get_or_create_guild_config` / `update_guild_config` y helpers de cada tabla).
 4. Si necesita datos externos, consulta un helper en `utils/` (ESI, R2Z2, Riot,
-   PUBG).
+   PUBG, Twitch, Kick, YouTube RSS).
 5. Responde en Discord y/o actualiza la base de datos.

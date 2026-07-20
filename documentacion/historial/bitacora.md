@@ -7,6 +7,173 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-20 — Auditoría de código: caché autorole, sync por guild, APIs sociales
+
+### Motivo
+
+Revisión sistemática del código real (`cogs/social.py`, `cogs/owner.py`, arquitectura
+de sincronización por servidor y capa de acceso a datos), con verificación ejecutada
+(compilación, carga de módulos, regex, tipos de excepción). Se corrigieron seis
+hallazgos concretos; el resto de la auditoría confirmó que no hay problemas en
+comandos duplicados, `check_module_enabled` en DMs, ni el fix previo de
+`youtube_rss.py`.
+
+### Resumen de carga (verificado al aplicar)
+
+| Comprobación | Resultado |
+|--------------|-----------|
+| Archivos `.py` compilan | Sin errores de sintaxis |
+| Módulos activos en `modules.json` + `cogs.owner` | 11 + owner = 12 extensiones |
+| Comandos hoja duplicados | 0 (con `eve_online` desactivado: 62 endpoints) |
+| `cogs/owner.py` | Cargado directo en `main.py`, fuera de `modules.json` |
+
+---
+
+### 1. Bug — `/config show` mostraba autorole desactualizado (caché)
+
+**Causa:** dos caminos distintos para `GuildConfig`:
+
+- `database.py` → `get_or_create_guild_config()` (con `@lru_cache`) /
+  `update_guild_config()` (limpia caché al escribir) — usado por casi todo el bot.
+- `repositories/guild_settings_repository.py` → escribía directo a SQLite **sin**
+  limpiar el caché — usado solo por `autorole_service.py`.
+
+**Reproducible:** `/config show` (llena caché) → `/autorole set` o `/autorole disable`
+(vía repositorio) → `/config show` seguía mostrando el rol viejo.
+
+**Fix aplicado (opción b — consolidar en una sola ruta):**
+
+| Antes | Después |
+|-------|---------|
+| `GuildSettingsRepository.get_config` / `update_role` / `remove_role` | `get_or_create_guild_config` + `update_guild_config` |
+| Archivo `repositories/guild_settings_repository.py` | **Eliminado** |
+| Escrituras de autorole sin invalidar caché | `update_guild_config` llama a `cache_clear()` |
+
+**Archivos:** `services/autorole_service.py`, eliminado `repositories/guild_settings_repository.py`,
+`documentacion/desarrollo/arquitectura.md` (sin carpeta `repositories/`).
+
+---
+
+### 2. Rate limit — `sync_guild_commands` en `on_ready` sin pausa
+
+**Problema:** el bucle `for guild in bot.guilds: await sync_guild_commands(...)` hacía
+una llamada HTTP por servidor sin espera; con decenas de guilds, Discord responde
+`429` y algunos servidores quedan sin sync (el handler atrapa el error por guild,
+pero en silencio).
+
+**Fix:** `await asyncio.sleep(1)` entre servidores (índice > 0), en:
+
+- `main.py` → `on_ready()`
+- `cogs/admin.py` → `/recargar` (rama que re-sincroniza todos los guilds tras
+  `clear_global_commands`)
+
+---
+
+### 3. Errores de red — clientes Twitch y Kick
+
+**Problema:** `utils/twitch_api.py` y `utils/kick_api.py` no envolvían las llamadas
+`aiohttp` con manejo de conectividad. Un timeout o DNS caído se propagaba crudo;
+`@poll_streams.error` evitaba matar el loop, pero generaba ruido en logs y reinicios
+innecesarios.
+
+**Fix:** mismo patrón que `youtube_rss.py`:
+
+```python
+except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+    logger.warning("… error de red: %s", exc)
+    raise TwitchAPIError(...) from exc  # o KickAPIError
+```
+
+**Funciones tocadas:**
+
+| Archivo | Funciones |
+|---------|-----------|
+| `utils/twitch_api.py` | `_ensure_token`, `resolve_user`, `get_streams_by_user_ids` |
+| `utils/kick_api.py` | `_ensure_token`, `resolve_channel`, `get_livestreams_by_user_ids` (+ fallback `/channels`) |
+
+Los errores de negocio (`TwitchAPIError` / `KickAPIError` por HTTP 4xx/5xx) siguen
+propagándose igual; solo la capa de red se traduce a warning + excepción tipada.
+
+---
+
+### 4. Integridad — índice único en `GuildModule`
+
+**Problema:** sin `UNIQUE(guild_id, module_name)`, dos toggles simultáneos podían
+insertar filas duplicadas; `is_module_enabled()` y `toggle_guild_module()` usan
+`.first()` → estado impredecible.
+
+**Fix:**
+
+| Pieza | Cambio |
+|-------|--------|
+| Modelo `GuildModule` | `__table_args__ = (UniqueConstraint("guild_id", "module_name", name="uq_guild_module"),)` |
+| `toggle_guild_module()` | `try/except IntegrityError` en INSERT: rollback → SELECT → UPDATE |
+| `init_db()` | Deduplica filas existentes + `CREATE UNIQUE INDEX IF NOT EXISTS uq_guild_module` |
+
+`create_all()` no añade constraints a tablas ya creadas; la migración en `init_db()`
+cubre bases de datos en producción.
+
+---
+
+### 5. UX — `/togglemodulo` y `/config module` con módulo globalmente off
+
+**Problema:** si `"enabled": false` en `modules.json`, el cog no está en memoria pero
+`/togglemodulo` escribía en `guild_modules` y respondía éxito falso.
+
+**Fix:** antes de `toggle_guild_module`, comprobar `modules[normalized]["enabled"]`.
+Si es `False`, mensaje ephemeral:
+
+> Este módulo está deshabilitado globalmente en `modules.json`; actívalo ahí y
+> reinicia el bot antes de habilitarlo por servidor.
+
+Aplicado en `togglemodulo_slash` y `config_module` (`cogs/admin.py`).
+
+---
+
+### Confirmaciones — sin cambio (auditoría)
+
+- Cero comandos duplicados al cargar extensiones activas + `cogs.owner`.
+- `check_module_enabled` maneja `interaction.guild is None` (DMs).
+- Fix previo de `youtube_rss.py` (regex RSS, feed vacío, `TimeoutError`) intacto.
+- Nombres repetidos `_headers` / `__init__` entre clientes API: patrón esperado, no redundancia.
+
+---
+
+### Archivos tocados (esta sesión)
+
+| Archivo | Cambio |
+|---------|--------|
+| `services/autorole_service.py` | Una sola ruta vía `database.py`; invalida caché al escribir |
+| `repositories/guild_settings_repository.py` | Eliminado |
+| `repositories/__init__.py` | Eliminado (paquete vacío) |
+| `database.py` | `UniqueConstraint` + `IntegrityError` + migración índice único |
+| `main.py` | Pausa 1 s entre sync por guild en `on_ready` |
+| `cogs/admin.py` | Aviso módulo global off; pausa en `/recargar` multi-guild |
+| `utils/twitch_api.py` | Manejo `ClientError` + `TimeoutError` |
+| `utils/kick_api.py` | Idem |
+| `documentacion/desarrollo/arquitectura.md` | Sin `repositories/`; APIs sociales en `utils/` |
+| `documentacion/historial/bitacora.md` | Esta entrada |
+
+---
+
+### Verificación post-cambio
+
+1. `python -m py_compile` sobre todos los `.py` → OK.
+2. Carga de 11 módulos activos + `cogs.owner` → 62 comandos hoja, 0 duplicados
+   (`eve_online` desactivado en `modules.json`).
+3. Caché: `get_or_create_guild_config(…)` → `update_guild_config(…, role_auto_assign=…)`
+   → `cache_info().currsize == 0`.
+4. Flujo manual recomendado en Discord:
+   - `/config show` → `/autorole set @Rol` → `/config show` debe mostrar el rol nuevo.
+   - `/togglemodulo eve_online` con módulo off en JSON → mensaje de aviso, sin escribir DB.
+5. Tras deploy: reiniciar bot; revisar logs de `on_ready` (sync por guild con pausa).
+
+### Estado
+
+Implementado en rama `server-oracle` (cambios en working tree, pendiente commit/deploy).
+
+---
+
 ## 2026-07-13 — Eliminar enable/disable redundantes por módulo
 
 ### Motivo
@@ -1257,5 +1424,5 @@ Uso normal:
 
 ---
 
-*Última actualización: 17 de julio de 2026 — resolución YouTube por link + instructivo.*
+*Última actualización: 20 de julio de 2026 — auditoría de código (caché autorole, sync, APIs, GuildModule).*
 

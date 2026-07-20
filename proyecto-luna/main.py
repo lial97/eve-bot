@@ -69,7 +69,10 @@ async def on_ready():
         logging.exception("Error eliminando comandos globales de Discord: %s", error)
 
     # Cada guild recibe solo los comandos de sus módulos activos (instantáneo).
-    for guild in bot.guilds:
+    # Pausa entre servidores para no saturar el rate limit de Discord (429).
+    for index, guild in enumerate(bot.guilds):
+        if index > 0:
+            await asyncio.sleep(1)
         await sync_guild_commands(bot, guild)
     logging.info("Comandos filtrados por módulo sincronizados en %d servidores.", len(bot.guilds))
 

@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -431,7 +432,9 @@ class Admin(commands.Cog):
                     ephemeral=True)
             else:
                 removed = await clear_global_commands(self.bot)
-                for guild in self.bot.guilds:
+                for index, guild in enumerate(self.bot.guilds):
+                    if index > 0:
+                        await asyncio.sleep(1)
                     await sync_guild_commands(self.bot, guild)
                 await interaction.followup.send(
                     f"✅ Eliminados {removed} comandos globales. "
@@ -483,6 +486,15 @@ class Admin(commands.Cog):
         if normalized is None:
             await interaction.response.send_message(f"No existe el módulo `{module_name}`.",
                                                     ephemeral=True)
+            return
+
+        globally_enabled = modules.get(normalized, {}).get("enabled", False)
+        if not globally_enabled:
+            await interaction.response.send_message(
+                f"Este módulo está deshabilitado globalmente en `modules.json`; "
+                f"actívalo ahí y reinicia el bot antes de habilitarlo por servidor.",
+                ephemeral=True,
+            )
             return
 
         current_state = is_module_enabled(interaction.guild.id, normalized)
@@ -702,6 +714,15 @@ class Admin(commands.Cog):
         normalized = self._normalize_module_name(module_name, modules)
         if normalized is None:
             await interaction.response.send_message("Ese módulo no existe en modules.json.", ephemeral=True)
+            return
+
+        globally_enabled = modules.get(normalized, {}).get("enabled", False)
+        if not globally_enabled:
+            await interaction.response.send_message(
+                f"Este módulo está deshabilitado globalmente en `modules.json`; "
+                f"actívalo ahí y reinicia el bot antes de habilitarlo por servidor.",
+                ephemeral=True,
+            )
             return
 
         desired_state = action.value == "enable"

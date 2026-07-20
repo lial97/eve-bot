@@ -7,6 +7,7 @@ Solo guarda en .env: KICK_CLIENT_ID + KICK_CLIENT_SECRET
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -63,23 +64,29 @@ async def _ensure_token(session: aiohttp.ClientSession) -> str:
             "Faltan KICK_CLIENT_ID / KICK_CLIENT_SECRET en el .env. "
             "Créalos en https://kick.com/settings/developer"
         )
-    async with session.post(
-        TOKEN_URL,
-        data={
-            "grant_type": "client_credentials",
-            "client_id": KICK_CLIENT_ID,
-            "client_secret": KICK_CLIENT_SECRET,
-        },
-        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
-        timeout=aiohttp.ClientTimeout(total=15),
-    ) as resp:
-        if resp.status != 200:
-            body = await resp.text()
-            raise KickAPIError(
-                f"No se pudo obtener token de Kick (HTTP {resp.status}). {body[:200]}",
-                resp.status,
-            )
-        data = await resp.json()
+    try:
+        async with session.post(
+            TOKEN_URL,
+            data={
+                "grant_type": "client_credentials",
+                "client_id": KICK_CLIENT_ID,
+                "client_secret": KICK_CLIENT_SECRET,
+            },
+            headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+            timeout=aiohttp.ClientTimeout(total=15),
+        ) as resp:
+            if resp.status != 200:
+                body = await resp.text()
+                raise KickAPIError(
+                    f"No se pudo obtener token de Kick (HTTP {resp.status}). {body[:200]}",
+                    resp.status,
+                )
+            data = await resp.json()
+    except KickAPIError:
+        raise
+    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        logger.warning("Kick token: error de red: %s", exc)
+        raise KickAPIError(f"Error de red al obtener token de Kick: {exc}") from exc
     _token = data["access_token"]
     _token_expires_at = time.time() + int(data.get("expires_in", 3600))
     return _token
@@ -95,19 +102,25 @@ async def resolve_channel(session: aiohttp.ClientSession, slug: str) -> dict[str
     Retorna {id, slug, display_name, is_live, stream_start, thumbnail, title}.
     """
     token = await _ensure_token(session)
-    async with session.get(
-        f"{API}/channels",
-        headers=_headers(token),
-        params=[("slug", slug.lower())],
-        timeout=aiohttp.ClientTimeout(total=15),
-    ) as resp:
-        if resp.status == 401:
-            global _token
-            _token = None
-            raise KickAPIError("Token de Kick inválido.", 401)
-        if resp.status != 200:
-            raise KickAPIError(f"Kick /channels respondió {resp.status}.", resp.status)
-        payload = await resp.json()
+    try:
+        async with session.get(
+            f"{API}/channels",
+            headers=_headers(token),
+            params=[("slug", slug.lower())],
+            timeout=aiohttp.ClientTimeout(total=15),
+        ) as resp:
+            if resp.status == 401:
+                global _token
+                _token = None
+                raise KickAPIError("Token de Kick inválido.", 401)
+            if resp.status != 200:
+                raise KickAPIError(f"Kick /channels respondió {resp.status}.", resp.status)
+            payload = await resp.json()
+    except KickAPIError:
+        raise
+    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        logger.warning("Kick /channels: error de red: %s", exc)
+        raise KickAPIError(f"Error de red al resolver canal de Kick: {exc}") from exc
     channels = payload.get("data") or []
     if not channels:
         raise KickAPIError(f"No se encontró el canal de Kick `{slug}`.", 404)
@@ -187,21 +200,28 @@ async def get_livestreams_by_user_ids(
             if exc.status not in (404, None):
                 # Si falla el batch moderno, intentar channels
                 pass
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            logger.warning("Kick users/livestreams: error de red: %s", exc)
+            # Seguir con fallback /channels
 
         # Fallback: /channels con broadcaster_user_id (incluye stream.is_live)
         for j in range(0, len(chunk), 50):
             sub = chunk[j : j + 50]
             params_ch = [("broadcaster_user_id", int(uid)) for uid in sub]
-            async with session.get(
-                f"{API}/channels",
-                headers=_headers(token),
-                params=params_ch,
-                timeout=aiohttp.ClientTimeout(total=20),
-            ) as resp:
-                if resp.status != 200:
-                    logger.warning("Kick /channels batch falló: %s", resp.status)
-                    continue
-                payload = await resp.json()
+            try:
+                async with session.get(
+                    f"{API}/channels",
+                    headers=_headers(token),
+                    params=params_ch,
+                    timeout=aiohttp.ClientTimeout(total=20),
+                ) as resp:
+                    if resp.status != 200:
+                        logger.warning("Kick /channels batch falló: %s", resp.status)
+                        continue
+                    payload = await resp.json()
+            except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                logger.warning("Kick /channels batch: error de red: %s", exc)
+                continue
             for ch in payload.get("data") or []:
                 stream = ch.get("stream") or {}
                 if not stream.get("is_live"):

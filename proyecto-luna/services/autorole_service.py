@@ -1,7 +1,6 @@
 import discord
 import logging
-from database import is_module_enabled
-from repositories.guild_settings_repository import GuildSettingsRepository
+from database import get_or_create_guild_config, is_module_enabled, update_guild_config
 from services.logging_service import LoggingService
 
 logger = logging.getLogger(__name__)
@@ -31,12 +30,12 @@ class AutoRoleService:
         if role.managed:
             return False, "❌ El rol seleccionado es gestionado por una integración y no puede asignarse manualmente."
 
-        # Logic: Persistence
-        config = GuildSettingsRepository.get_config(guild.id)
-        is_update = config and config.role_auto_assign is not None
+        # Persistencia vía update_guild_config (limpia el caché de get_or_create_guild_config)
+        config = get_or_create_guild_config(guild.id)
+        is_update = config.role_auto_assign is not None
 
-        GuildSettingsRepository.update_role(guild.id, role.id)
-        
+        update_guild_config(guild.id, role_auto_assign=role.id)
+
         if is_update:
             return True, f"✅ El AutoRol ha sido actualizado.\n\nNuevo rol:\n{role.mention}"
         else:
@@ -48,10 +47,10 @@ class AutoRoleService:
         Retrieves the current auto-assign role for a guild.
         Returns the discord.Role object or None.
         """
-        config = GuildSettingsRepository.get_config(guild.id)
-        if not config or not config.role_auto_assign:
+        config = get_or_create_guild_config(guild.id)
+        if not config.role_auto_assign:
             return None
-        
+
         role = guild.get_role(config.role_auto_assign)
         return role
 
@@ -61,7 +60,7 @@ class AutoRoleService:
         Disables the auto-assign role for a guild.
         Returns (success: bool, message: str).
         """
-        GuildSettingsRepository.remove_role(guild.id)
+        update_guild_config(guild.id, role_auto_assign=None)
         return True, "✅ El AutoRol ha sido desactivado."
 
     @staticmethod
@@ -74,9 +73,9 @@ class AutoRoleService:
         if not is_module_enabled(guild.id, "autorole"):
             return
 
-        config = GuildSettingsRepository.get_config(guild.id)
-        
-        if not config or not config.role_auto_assign:
+        config = get_or_create_guild_config(guild.id)
+
+        if not config.role_auto_assign:
             return
 
         role = guild.get_role(config.role_auto_assign)
@@ -96,7 +95,7 @@ class AutoRoleService:
         try:
             await member.add_roles(role, reason="AutoRol: Nuevo miembro unido.")
             logger.info("[AutoRole] Assigned %s to %s in %s", role.name, member.name, guild.name)
-            
+
             await LoggingService.log_action(
                 bot, guild,
                 "Auto-rol · Asignación",
