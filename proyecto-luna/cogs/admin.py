@@ -194,6 +194,93 @@ class ChannelSelectView(discord.ui.View):
         self.add_item(ChannelTypeSelect(admin_cog))
 
 
+async def _member_is_admin(bot: commands.Bot, guild_id: int, user_id: int) -> bool:
+    """
+    Verifica permisos de administrador contra el guild real (guild_id), no
+    contra el guild de la interacción — el menú de módulos y su confirmación
+    de admin pueden llegar por DM (asistente de bienvenida), donde
+    interaction.guild es None y interaction.user no trae guild_permissions.
+    """
+    guild = bot.get_guild(guild_id)
+    if guild is None:
+        return False
+    member = guild.get_member(user_id)
+    if member is None:
+        try:
+            member = await guild.fetch_member(user_id)
+        except discord.HTTPException:
+            return False
+    return member.guild_permissions.administrator
+
+
+# Comandos que desaparecen del servidor si se apaga el módulo admin — se listan
+# en la advertencia de ConfirmDisableAdminView para que quede claro el costo
+# antes de confirmar. Si se agregan/quitan comandos al cog Admin, actualizar aquí.
+ADMIN_MODULE_COMMANDS = (
+    "/config", "/togglemodulo", "/modulos", "/ayuda", "/estado", "/recargar",
+    "/sync", "/limpiarsync",
+)
+
+
+class ConfirmDisableAdminView(discord.ui.View):
+    """
+    Paso de confirmación obligatorio antes de desactivar el módulo `admin`.
+    A diferencia de cualquier otro módulo, admin es el único que controla el
+    propio mecanismo para prender/apagar módulos (/config module,
+    /togglemodulo) — si se apaga sin querer, el servidor se queda sin ninguna
+    forma de revertirlo por slash command. Por eso no se alterna directo desde
+    ModuleToggleSelect.callback como el resto: primero se avisa y se pide
+    confirmación explícita.
+    """
+
+    def __init__(self, bot: commands.Bot, guild_id: int, return_timeout: float | None):
+        super().__init__(timeout=120)
+        self.bot = bot
+        self.guild_id = guild_id
+        self.return_timeout = return_timeout
+
+    @discord.ui.button(label="Sí, desactivar admin", style=discord.ButtonStyle.danger)
+    async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await _member_is_admin(self.bot, self.guild_id, interaction.user.id):
+            await interaction.response.send_message(
+                "Solo un administrador de ese servidor puede confirmar esto.",
+                ephemeral=True,
+            )
+            return
+
+        toggle_guild_module(self.guild_id, "admin", False)
+        await interaction.response.defer()  # sync puede tardar (rate limit), ver ModuleToggleSelect.callback
+
+        guild = self.bot.get_guild(self.guild_id)
+        if guild is not None:
+            await sync_guild_commands(self.bot, guild)
+
+        await interaction.edit_original_response(
+            content=(
+                "❌ Módulo **admin** desactivado para este servidor.\n"
+                f"Se quitaron: {', '.join(f'`{c}`' for c in ADMIN_MODULE_COMMANDS)}.\n"
+                "Para volver a activarlo: expulsa e invita de nuevo al bot "
+                "(vuelve a salir este asistente), o pídele al dueño del bot "
+                "que lo reactive manualmente."
+            ),
+            view=None,
+        )
+
+    @discord.ui.button(label="Cancelar", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await _member_is_admin(self.bot, self.guild_id, interaction.user.id):
+            await interaction.response.send_message(
+                "Solo un administrador de ese servidor puede confirmar esto.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.edit_message(
+            content="Cancelado — el módulo **admin** sigue activo.",
+            view=ModuleToggleView(self.bot, self.guild_id, timeout=self.return_timeout),
+        )
+
+
 class ModuleToggleSelect(discord.ui.Select):
     """
     Menú de módulos: lista los habilitados globalmente en modules.json junto con
@@ -234,28 +321,8 @@ class ModuleToggleSelect(discord.ui.Select):
             )
         return options[:25]
 
-    async def _can_manage(self, interaction: discord.Interaction) -> bool:
-        """
-        Verifica permisos de administrador contra el guild real (self.guild_id),
-        no contra interaction.guild — este menú puede llegar por DM (asistente de
-        bienvenida) donde interaction.guild es None y interaction.user no trae
-        guild_permissions. Necesario porque, a diferencia de /config module (ya
-        protegido por el check del slash command), este Select también se manda
-        como mensaje normal a un canal en el fallback sin invite tracking.
-        """
-        guild = self.bot.get_guild(self.guild_id)
-        if guild is None:
-            return False
-        member = guild.get_member(interaction.user.id)
-        if member is None:
-            try:
-                member = await guild.fetch_member(interaction.user.id)
-            except discord.HTTPException:
-                return False
-        return member.guild_permissions.administrator
-
     async def callback(self, interaction: discord.Interaction):
-        if not await self._can_manage(interaction):
+        if not await _member_is_admin(self.bot, self.guild_id, interaction.user.id):
             await interaction.response.send_message(
                 "Solo un administrador de ese servidor puede cambiar los módulos.",
                 ephemeral=True,
@@ -264,6 +331,26 @@ class ModuleToggleSelect(discord.ui.Select):
 
         module_name = self.values[0]
         new_state = not is_module_enabled(self.guild_id, module_name)
+
+        # admin es el único módulo que controla su propio interruptor
+        # (/config module, /togglemodulo). Apagarlo por error deja al server
+        # sin ningún slash command para prenderlo de nuevo, así que en vez de
+        # alternar directo se pide confirmación explícita primero.
+        if module_name == "admin" and not new_state:
+            comandos = ", ".join(f"`{c}`" for c in ADMIN_MODULE_COMMANDS)
+            await interaction.response.edit_message(
+                content=(
+                    "⚠️ **Vas a desactivar el módulo `admin`.**\n"
+                    f"Controla: {comandos}. Si lo apagas, este servidor pierde "
+                    "**todos esos comandos** y no queda ninguna forma de "
+                    "reactivarlo por slash command — solo expulsando y "
+                    "reinvitando al bot, o pidiéndole al dueño del bot que lo "
+                    "reactive manualmente.\n\n¿Seguro que quieres desactivarlo?"
+                ),
+                view=ConfirmDisableAdminView(self.bot, self.guild_id, self.view.timeout),
+            )
+            return
+
         toggle_guild_module(self.guild_id, module_name, new_state)
 
         # Reconocer la interacción YA: sync_guild_commands hace un PUT bulk-overwrite
@@ -281,11 +368,14 @@ class ModuleToggleSelect(discord.ui.Select):
             await sync_guild_commands(self.bot, guild)
 
         self.options = self._build_options()
+        icon = "✅" if new_state else "❌"
         estado = "activado" if new_state else "desactivado"
+        descripcion = MODULE_DESCRIPTIONS.get(module_name, "")
+        linea_desc = f"\n_{descripcion}_" if descripcion else ""
         await interaction.edit_original_response(
             content=(
-                f"Módulo **{module_name}** {estado} para este servidor. "
-                f"Sus comandos ya se actualizaron en Discord.\n"
+                f"{icon} Módulo **{module_name}** {estado} para este servidor.{linea_desc}\n"
+                f"Sus comandos ya se actualizaron en Discord.\n\n"
                 f"Selecciona otro módulo para seguir alternando."
             ),
             view=self.view,
@@ -657,14 +747,38 @@ class Admin(commands.Cog):
 
         current_state = is_module_enabled(interaction.guild.id, normalized)
         new_state = not current_state
+
+        # Mismo resguardo que ModuleToggleSelect: admin controla su propio
+        # interruptor (/config module, /togglemodulo). Apagarlo por /togglemodulo
+        # a mano es tan fácil de hacer sin querer como desde el menú, así que
+        # pasa por la misma confirmación en vez de aplicarse directo.
+        if normalized == "admin" and not new_state:
+            comandos = ", ".join(f"`{c}`" for c in ADMIN_MODULE_COMMANDS)
+            await interaction.response.send_message(
+                content=(
+                    "⚠️ **Vas a desactivar el módulo `admin`.**\n"
+                    f"Controla: {comandos}. Si lo apagas, este servidor pierde "
+                    "**todos esos comandos** y no queda ninguna forma de "
+                    "reactivarlo por slash command — solo expulsando y "
+                    "reinvitando al bot, o pidiéndole al dueño del bot que lo "
+                    "reactive manualmente.\n\n¿Seguro que quieres desactivarlo?"
+                ),
+                view=ConfirmDisableAdminView(self.bot, interaction.guild.id, 180),
+                ephemeral=True,
+            )
+            return
+
         toggle_guild_module(interaction.guild.id, normalized, new_state)
 
         await interaction.response.defer(ephemeral=True)
         await sync_guild_commands(self.bot, interaction.guild)
 
         estado = "activado" if new_state else "desactivado"
+        descripcion = MODULE_DESCRIPTIONS.get(normalized, "")
+        linea_desc = f"\n_{descripcion}_" if descripcion else ""
         await interaction.followup.send(
-            f"Módulo `{normalized}` {estado} para este servidor. Sus comandos ya se actualizaron en Discord.",
+            f"Módulo `{normalized}` {estado} para este servidor.{linea_desc}\n"
+            f"Sus comandos ya se actualizaron en Discord.",
             ephemeral=True,
         )
 

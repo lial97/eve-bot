@@ -7,6 +7,62 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-21 (quinta) — Retroalimentación al alternar módulos + confirmación al desactivar `admin`
+
+### Motivo
+
+El usuario pidió dos cosas sobre el flujo de activar/desactivar módulos
+(menú de `/config module`, `/togglemodulo`, y el asistente al invitar):
+
+1. Que el bot devuelva un mensaje con información real al activar/desactivar
+   un módulo (ejemplo dado: "activas welcome" debería decir algo sobre qué
+   hace ese módulo, no solo "activado").
+2. Una advertencia si se desactiva `admin`, explicando que es importante y
+   cómo reactivarlo — para que nadie lo apague por descuido y se quede sin
+   poder usar, por ejemplo, `/config show`.
+
+### Por qué `admin` es distinto a cualquier otro módulo
+
+Apagar `admin` es la única acción de este tipo que es potencialmente
+**irreversible por slash command**: ese módulo controla `/config`,
+`/togglemodulo`, `/modulos`, `/ayuda`, `/estado`, `/recargar`, `/sync` y
+`/limpiarsync`. Si se desactiva, esos comandos desaparecen del servidor (lo
+mismo que loguean los `sync-debug` cuando un módulo se apaga) y no queda
+ningún comando para volver a prenderlo — la única salida es expulsar y
+reinvitar al bot (dispara el asistente de nuevo) o pedirle al dueño del bot
+que lo reactive manualmente en la base de datos. Por eso, a diferencia de
+cualquier otro módulo, no se alterna directo: se pide confirmación explícita
+primero.
+
+### Cambios
+
+| Pieza | Detalle |
+|-------|---------|
+| `cogs/admin.py` → `_member_is_admin()` | Función libre, extraída de `ModuleToggleSelect._can_manage` (ahora eliminado) para reutilizarse también en `ConfirmDisableAdminView`. |
+| `cogs/admin.py` → `ADMIN_MODULE_COMMANDS` | Lista de los comandos que controla el módulo `admin`, usada en el texto de advertencia. |
+| `cogs/admin.py` → `ConfirmDisableAdminView` | Vista nueva con botones "Sí, desactivar admin" (danger) / "Cancelar". Confirmar aplica el toggle + sync (con el mismo patrón `defer()` → `edit_original_response()` del fix anterior de rate limit); cancelar vuelve a mostrar `ModuleToggleView` sin tocar nada. |
+| `cogs/admin.py` → `ModuleToggleSelect.callback` | Si el módulo elegido es `admin` y se está por apagar, en vez de alternar muestra la advertencia + `ConfirmDisableAdminView`. Para el resto de módulos, el mensaje de confirmación ahora incluye la descripción del módulo (de `MODULE_DESCRIPTIONS`, ej. "Mensaje automático y personalizable para nuevos miembros" al activar `welcome`) y el ícono ✅/❌. |
+| `cogs/admin.py` → `togglemodulo_slash` | Mismo resguardo: si `module_name` es `admin` y se está por apagar, pide confirmación con la misma vista en vez de aplicar el toggle directo. El mensaje de éxito normal también gana la línea de descripción. |
+
+### Archivos tocados
+
+| Archivo | Cambio |
+|---------|--------|
+| `cogs/admin.py` | `_member_is_admin()`, `ADMIN_MODULE_COMMANDS`, `ConfirmDisableAdminView`, `ModuleToggleSelect.callback` con rama de advertencia + descripción, `togglemodulo_slash` con el mismo resguardo |
+| `documentacion/historial/bitacora.md` | Esta entrada |
+
+### Verificación
+
+1. `python -m py_compile` sobre todo el proyecto → sin errores.
+2. `python -c "import main"` con el venv del proyecto → import limpio (confirma que las clases nuevas no rompen nada que main.py importa de `cogs.admin`).
+3. **Pendiente:** probar en Discord — activar un módulo cualquiera y confirmar que el mensaje trae su descripción; intentar desactivar `admin` desde el menú y desde `/togglemodulo admin` y confirmar que ambos caminos piden confirmación antes de aplicar el cambio, y que "Cancelar" deja `admin` intacto.
+
+### Estado
+
+Implementado, pendiente de commit/push/pull/reinicio en Oracle.
+
+---
+
 ## 2026-07-21 (cuater) — AutoMod: detección de "ola de canales" (cuenta comprometida / self-bot)
 
 ### Motivo
@@ -1807,5 +1863,5 @@ Uso normal:
 
 ---
 
-*Última actualización: 21 de julio de 2026 — AutoMod: detección de "ola de canales" para cuentas comprometidas/self-bots.*
+*Última actualización: 21 de julio de 2026 — retroalimentación al activar/desactivar módulos + confirmación al desactivar `admin`.*
 
