@@ -7,6 +7,78 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-21 (ter) — Fix: `404 Unknown interaction` al alternar módulos en producción
+
+### Motivo
+
+Tras desplegar y probar el menú de módulos en el servidor real ("SERVIDOR LUNA
+BOT"), el usuario alternó varios módulos seguidos (`admin`, `welcome`,
+`roles`, `eve_online`, `autorole`, `lunagg`, `donate`, `social`) y el bot
+empezó a tirar en logs, cada vez que se elegía un módulo en el Select:
+
+```
+ERROR:discord.ui.view:Ignoring exception in view <ModuleToggleView...>
+discord.errors.NotFound: 404 Not Found (error code: 10062): Unknown interaction
+```
+
+### Causa
+
+`ModuleToggleSelect.callback` (`cogs/admin.py`) hacía `await
+sync_guild_commands(...)` **antes** de responder a la interacción con
+`interaction.response.edit_message(...)`. Discord exige reconocer una
+interacción dentro de ~3 segundos o el token queda inválido.
+`sync_guild_commands` hace un PUT bulk-overwrite de comandos por guild, que
+Discord rate-limita agresivamente — los logs lo muestran en vivo:
+
+```
+WARNING:discord.http:We are being rate limited. PUT .../commands responded with 429. Retrying in 29.15 seconds.
+```
+
+Al alternar varios módulos seguidos en el mismo guild, cada sync disparaba
+ese 429 y tardaba ~30s en reintentar. Para cuando el código llegaba a
+`interaction.response.edit_message(...)`, el token ya había expirado →
+`404 Unknown interaction`. El toggle en la base de datos sí se aplicaba
+(`toggle_guild_module` corre antes y no depende de la interacción), solo
+fallaba la confirmación visual en Discord.
+
+Este patrón (sync antes de responder) es el mismo que ya evitaban
+`togglemodulo_slash` y el `/config module` original con
+`interaction.response.defer(ephemeral=True)` + `followup.send(...)` — pero
+`ModuleToggleSelect`, al ser un componente (`discord.ui.Select`) y no un
+slash command directo, no lo tenía.
+
+### Fix
+
+En `ModuleToggleSelect.callback`: `await interaction.response.defer()`
+**antes** de `sync_guild_commands` (en una interacción de componente esto
+hace un `deferred_message_update`, sin mostrar "pensando…"), y reemplazar
+`interaction.response.edit_message(...)` por
+`interaction.edit_original_response(...)` — este usa el token de followup
+(válido ~15 min) en vez de la ventana de 3s de la respuesta inicial, así
+que aguanta el retraso del rate limit sin invalidarse.
+
+### Archivos tocados
+
+| Archivo | Cambio |
+|---------|--------|
+| `cogs/admin.py` | `ModuleToggleSelect.callback`: `defer()` antes del sync; `edit_original_response()` en vez de `response.edit_message()` |
+| `documentacion/historial/bitacora.md` | Esta entrada |
+
+### Verificación
+
+1. `python -m py_compile cogs/admin.py` → sin errores.
+2. **Pendiente:** repetir en el servidor real la misma secuencia de toggles
+   rápidos que causó el error y confirmar que ya no aparece `Unknown
+   interaction` en `journalctl -u lunabot`, incluso cuando Discord aplica
+   el 429 al sync.
+
+### Estado
+
+Implementado, pendiente de commit/push/pull/reinicio en Oracle (el bug se
+detectó en el propio despliegue de la entrada anterior de esta bitácora).
+
+---
+
 ## 2026-07-21 (bis) — Fix `@@everyone` en menciones de rol + asistente de módulos al invitar
 
 ### Motivo
@@ -1653,5 +1725,5 @@ Uso normal:
 
 ---
 
-*Última actualización: 21 de julio de 2026 — fix `@@everyone` en menciones de rol + asistente de módulos al invitar.*
+*Última actualización: 21 de julio de 2026 — fix `404 Unknown interaction` al alternar módulos (defer antes del sync de comandos).*
 

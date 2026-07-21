@@ -266,13 +266,23 @@ class ModuleToggleSelect(discord.ui.Select):
         new_state = not is_module_enabled(self.guild_id, module_name)
         toggle_guild_module(self.guild_id, module_name, new_state)
 
+        # Reconocer la interacción YA: sync_guild_commands hace un PUT bulk-overwrite
+        # de comandos que Discord rate-limita agresivamente (visto en producción:
+        # 429 con reintento a ~30s). Si esperamos a que termine antes de responder,
+        # se pasan los 3s de margen que da Discord y el token de la interacción
+        # queda inválido -> edit_message revienta con 404 "Unknown interaction".
+        # defer() en una interacción de componente hace un "deferred_message_update"
+        # (sin mostrar "pensando…"); edit_original_response() después usa el token
+        # de followup, válido ~15 min, así que sí aguanta la espera del sync.
+        await interaction.response.defer()
+
         guild = self.bot.get_guild(self.guild_id)
         if guild is not None:
             await sync_guild_commands(self.bot, guild)
 
         self.options = self._build_options()
         estado = "activado" if new_state else "desactivado"
-        await interaction.response.edit_message(
+        await interaction.edit_original_response(
             content=(
                 f"Módulo **{module_name}** {estado} para este servidor. "
                 f"Sus comandos ya se actualizaron en Discord.\n"
