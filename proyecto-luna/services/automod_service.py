@@ -137,6 +137,25 @@ class AutoModService:
         return count >= 5
 
     @classmethod
+    def _check_channel_spray(cls, user_id: int, channel_id: int) -> int:
+        """
+        Cuenta canales DISTINTOS donde el usuario escribió en los últimos 30
+        segundos, incluyendo el mensaje actual. Es la firma más precisa de
+        una cuenta comprometida o un self-bot: casi ningún humano escribe en
+        3+ canales distintos en medio minuto, a diferencia de _check_message_burst
+        (que puede confundir a alguien tecleando rápido en UN solo canal) o
+        _check_duplicate_content (que exige el mismo hash exacto de contenido,
+        y no detecta un scam con texto ligeramente distinto por canal).
+        """
+        history = USER_HISTORY[user_id]
+        now = time.time()
+        channels = {channel_id}
+        for ts, _, ch in history:
+            if now - ts < 30:
+                channels.add(ch)
+        return len(channels)
+
+    @classmethod
     async def _analyze_image(cls, attachment: discord.Attachment, scam_words: list, config) -> tuple[int, list]:
         """
         Descarga una imagen, extrae texto mediante OCR y lo analiza.
@@ -322,7 +341,16 @@ class AutoModService:
             score += getattr(config, 'automod_score_burst', 25)
             rules_triggered.append("Ráfaga de mensajes detectada (Spam)")
 
-        # 8. Análisis de imágenes (OCR)
+        # 8. Ola de canales (posible cuenta comprometida / self-bot)
+        distinct_channels = cls._check_channel_spray(user_id, message.channel.id)
+        if distinct_channels >= 3:
+            score += getattr(config, 'automod_score_channel_spray', 70)
+            rules_triggered.append(
+                f"Ola de canales: {distinct_channels} canales distintos en 30s "
+                f"(posible cuenta comprometida o self-bot)"
+            )
+
+        # 9. Análisis de imágenes (OCR)
         if message.attachments:
             for attachment in message.attachments:
                 if attachment.content_type and "image" in attachment.content_type:

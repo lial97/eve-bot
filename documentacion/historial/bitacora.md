@@ -7,6 +7,88 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-21 (cuater) — AutoMod: detección de "ola de canales" (cuenta comprometida / self-bot)
+
+### Motivo
+
+El usuario pidió mejorar el módulo de AutoMod/OCR empezando por lo de mayor
+prioridad, con un objetivo concreto: que el bot detecte con precisión cuando
+una **cuenta comprometida o un self-bot** se pone a mandar spam — el
+escenario clásico es una cuenta hackeada reenviando el mismo (o casi el
+mismo) link/imagen de scam a varios canales del servidor en segundos.
+
+Antes de tocar código se había hecho un análisis del módulo de OCR
+(`services/automod_service.py`) con una lista de mejoras priorizadas (ver
+entrada anterior... nota: ese análisis fue solo verbal en la conversación,
+no quedó como entrada de bitácora aparte). De esa lista, el detector de
+"ola de canales" es la señal de mayor precisión para el objetivo pedido —
+más confiable que la ráfaga simple (`_check_message_burst`, que un humano
+tecleando rápido en un solo canal puede llegar a disparar) o la detección
+de duplicados exactos (`_check_duplicate_content`, que exige el mismo hash
+de contenido y no pesca un scam con texto ligeramente distinto por canal).
+
+### Diseño
+
+**Regla nueva:** si el mismo usuario escribe en **3 o más canales
+distintos en una ventana de 30 segundos**, se suma un puntaje alto
+(70 por defecto) que por sí solo cruza `automod_threshold_timeout` (61) —
+casi ningún humano escribe en 3+ canales en medio minuto, así que es una
+señal de alta confianza que puede actuar sola sin depender de que el
+contenido también dispare otras reglas.
+
+Reutiliza el historial que ya mantiene `USER_HISTORY[user_id]` (deque de
+`(timestamp, content_hash, channel_id)`, usado también por
+`_check_duplicate_content` y `_check_message_burst`) — no hizo falta
+estructura de datos nueva.
+
+**Efecto en cadena:** al disparar la regla, el mensaje que la cruza se
+borra y el autor recibe timeout (flujo ya existente en
+`cogs/moderation.py::on_message`). Como el timeout impide seguir enviando
+mensajes, la ráfaga se corta ahí — los canales 4, 5, 6... de un ataque en
+curso ya no reciben el spam.
+
+**Gap cerrado de paso:** `automod_score_duplicate` y `automod_score_burst`
+ya existían como columnas en `GuildConfig` con valores por defecto, pero
+`/config automod_scores` no las exponía — un admin no podía ajustar
+justamente las dos reglas anti-spam-bot que ya existían. Se agregaron
+junto con el nuevo `channel_spray`.
+
+### Archivos tocados
+
+| Archivo | Cambio |
+|---------|--------|
+| `database.py` | Columna `automod_score_channel_spray` (default 70) + entrada de migración |
+| `services/automod_service.py` | `_check_channel_spray()`; paso 8 nuevo en `analyze_message` (antes del análisis de imágenes, que pasa a ser el paso 9) |
+| `cogs/admin.py` | `/config automod_scores` gana los parámetros `duplicate`, `burst`, `channel_spray` (los dos primeros ya existían en DB pero no eran ajustables) |
+| `documentacion/historial/bitacora.md` | Esta entrada |
+
+### Verificación
+
+1. `python -m py_compile` sobre todo el proyecto → sin errores.
+2. Migración probada en una DB temporal (`DATABASE_PATH` apuntando a un
+   sqlite nuevo): `init_db()` + `get_or_create_guild_config()` →
+   `automod_score_channel_spray == 70`. Confirma que la migración aplica
+   bien tanto en DB nueva como en una ya existente (mismo mecanismo que las
+   demás columnas de `automod_score_*`).
+3. **Pendiente:** probar en un servidor de prueba real — un usuario (o
+   cuenta de prueba con permisos) escribiendo en 3 canales distintos en
+   menos de 30s debe recibir timeout inmediato con la regla "Ola de
+   canales" en el reporte de `_report_automod`; confirmar que un usuario
+   normal conversando rápido en un solo canal **no** la dispara.
+
+### Pendiente (siguiente en la lista de prioridad)
+
+Los otros puntos de alta prioridad identificados en el análisis de OCR
+(cobertura de imágenes pegadas como link/embed, límite de tamaño antes de
+descargar, evitar el doble-OCR por excepción de idioma) siguen pendientes
+para una próxima sesión.
+
+### Estado
+
+Implementado, pendiente de commit/push/pull/reinicio en Oracle.
+
+---
+
 ## 2026-07-21 (ter) — Fix: `404 Unknown interaction` al alternar módulos en producción
 
 ### Motivo
@@ -1725,5 +1807,5 @@ Uso normal:
 
 ---
 
-*Última actualización: 21 de julio de 2026 — fix `404 Unknown interaction` al alternar módulos (defer antes del sync de comandos).*
+*Última actualización: 21 de julio de 2026 — AutoMod: detección de "ola de canales" para cuentas comprometidas/self-bots.*
 

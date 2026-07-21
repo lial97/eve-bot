@@ -999,7 +999,10 @@ class Admin(commands.Cog):
         scam_words="Puntos por palabras de scam",
         mass_ping="Puntos por más de 4 menciones",
         multiple_urls="Puntos por múltiples URLs",
-        spam_pattern="Puntos por patrón de spam (puntuación excesiva)"
+        spam_pattern="Puntos por patrón de spam (puntuación excesiva)",
+        duplicate="Puntos por el mismo mensaje repetido en varios canales",
+        burst="Puntos por ráfaga de mensajes (5+ en 10s)",
+        channel_spray="Puntos por escribir en 3+ canales distintos en 30s (cuenta comprometida/self-bot)",
     )
     async def config_automod_scores(
             self,
@@ -1011,7 +1014,10 @@ class Admin(commands.Cog):
             scam_words: int = None,
             mass_ping: int = None,
             multiple_urls: int = None,
-            spam_pattern: int = None
+            spam_pattern: int = None,
+            duplicate: int = None,
+            burst: int = None,
+            channel_spray: int = None,
     ):
         """Configura los puntos que suma cada regla del AutoMod."""
         updates = {}
@@ -1023,6 +1029,9 @@ class Admin(commands.Cog):
         if mass_ping is not None: updates["automod_score_mass_ping"] = mass_ping
         if multiple_urls is not None: updates["automod_score_multiple_urls"] = multiple_urls
         if spam_pattern is not None: updates["automod_score_spam_pattern"] = spam_pattern
+        if duplicate is not None: updates["automod_score_duplicate"] = duplicate
+        if burst is not None: updates["automod_score_burst"] = burst
+        if channel_spray is not None: updates["automod_score_channel_spray"] = channel_spray
 
         if not updates:
             await interaction.response.send_message("No has especificado ningún cambio.", ephemeral=True)

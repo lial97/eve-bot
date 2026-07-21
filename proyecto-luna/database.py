@@ -110,6 +110,11 @@ class GuildConfig(Base):
     automod_score_spam_pattern = Column(Integer, default=10)
     automod_score_duplicate = Column(Integer, default=45)
     automod_score_burst = Column(Integer, default=25)
+    # >= 3 canales distintos en 30s por el mismo usuario: casi nunca lo hace un
+    # humano, es la firma de una cuenta comprometida o un self-bot reenviando
+    # el mismo scam por todo el servidor. Score alto por defecto para que por
+    # sí sola cruce automod_threshold_timeout (61) y corte el spam de inmediato.
+    automod_score_channel_spray = Column(Integer, default=70)
 
     # Configuración de zKillboard
     zkill_min_value = Column(Float, default=0.0)                # Valor mínimo en ISK para notificar
@@ -596,6 +601,7 @@ def init_db() -> None:
             ("guild_config", "automod_score_spam_pattern", "INTEGER DEFAULT 10"),
             ("guild_config", "automod_score_duplicate", "INTEGER DEFAULT 45"),
             ("guild_config", "automod_score_burst", "INTEGER DEFAULT 25"),
+            ("guild_config", "automod_score_channel_spray", "INTEGER DEFAULT 70"),
             ("guild_config", "social_channel", "BIGINT"),
             ("guild_config", "social_role", "BIGINT"),
             ("social_subscriptions", "custom_message", "TEXT"),
