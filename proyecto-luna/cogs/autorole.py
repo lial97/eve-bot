@@ -4,6 +4,7 @@ from discord.ext import commands
 from database import is_module_enabled
 from services.autorole_service import AutoRoleService
 from utils.checks import check_module_enabled
+from utils.helpers import safe_role_mention
 
 class AutoRole(commands.Cog):
     """Cog para gestionar la asignación automática de roles a nuevos miembros."""
@@ -40,7 +41,7 @@ class AutoRole(commands.Cog):
         
         if role:
             await interaction.response.send_message(
-                f"ℹ️ El AutoRol configurado actualmente es: {role.mention}",
+                f"ℹ️ El AutoRol configurado actualmente es: {safe_role_mention(interaction.guild.id, role.id)}",
                 ephemeral=True
             )
         else:

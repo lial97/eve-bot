@@ -35,6 +35,7 @@ from database import (
     update_guild_config,
 )
 from utils.checks import check_module_enabled
+from utils.helpers import safe_role_mention
 from utils import kick_api, twitch_api, youtube_rss
 from utils.kick_api import KickAPIError
 from utils.twitch_api import TwitchAPIError
@@ -198,7 +199,7 @@ class Social(commands.GroupCog, group_name="social"):
         config = get_or_create_guild_config(interaction.guild.id)
         enabled = is_module_enabled(interaction.guild.id, "social")
         ch = f"<#{config.social_channel}>" if config.social_channel else "No configurado"
-        role = f"<@&{config.social_role}>" if config.social_role else "No configurado"
+        role = safe_role_mention(interaction.guild.id, config.social_role) if config.social_role else "No configurado"
         n_tw = count_social_subscriptions(interaction.guild.id, "twitch")
         n_yt = count_social_subscriptions(interaction.guild.id, "youtube")
         n_kk = count_social_subscriptions(interaction.guild.id, "kick")
@@ -609,7 +610,7 @@ class Social(commands.GroupCog, group_name="social"):
         if config.social_role:
             role = guild.get_role(config.social_role)
             if role is not None:
-                rol_mention = role.mention
+                rol_mention = safe_role_mention(guild_id, role.id)
 
         template = sub.custom_message or DEFAULT_TEMPLATES.get(platform, "{nombre} — {url}")
         content = render_social_message(

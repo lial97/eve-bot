@@ -19,6 +19,19 @@ def format_isk(value: float) -> str:
     return f"{formatted} ISK"
 
 
+def safe_role_mention(guild_id: int, role_id: int) -> str:
+    """
+    Construye una mención de rol evitando el "@@everyone" que muestra Discord.
+    El rol @everyone tiene su `name` guardado literalmente como "@everyone" en la
+    API de Discord; el cliente renderiza <@&id> como "@" + role.name, así que para
+    ese rol en particular el resultado sale doblado. Usar el texto plano "@everyone"
+    evita el problema. Cualquier otro rol usa la sintaxis normal <@&id>.
+    """
+    if role_id == guild_id:
+        return "@everyone"
+    return f"<@&{role_id}>"
+
+
 def describe_order_count(count: int) -> str:
     """
     Devuelve un texto legible para la cantidad de órdenes de mercado.

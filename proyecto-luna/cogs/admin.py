@@ -59,7 +59,7 @@ from database import (
     update_guild_config,
 )
 from services.logging_service import LoggingService
-from utils.helpers import format_isk
+from utils.helpers import format_isk, safe_role_mention
 from utils.command_sync import clear_global_commands, sync_guild_commands
 
 
@@ -643,7 +643,7 @@ class Admin(commands.Cog):
             return f"<#{ch_id}>" if ch_id else "❌ No configurado"
 
         def fmt_role(r_id):
-            return f"<@&{r_id}>" if r_id else "❌ No configurado"
+            return safe_role_mention(guild_id, r_id) if r_id else "❌ No configurado"
 
         def fmt_bool(val):
             return "✅ Sí" if val else "❌ No"
@@ -786,14 +786,15 @@ class Admin(commands.Cog):
             return
 
         update_guild_config(interaction.guild.id, **{info["column"]: target_role.id})
+        role_display = safe_role_mention(interaction.guild.id, target_role.id)
         await LoggingService.log_action(
             self.bot, interaction.guild,
             "Configuración · Rol actualizado",
-            f"**{info['label']}** → {target_role.mention}",
+            f"**{info['label']}** → {role_display}",
             discord.Color.blue(),
             actor=interaction.user,
         )
-        await interaction.response.send_message(f"Rol actualizado: **{info['label']}** → {target_role.mention}",
+        await interaction.response.send_message(f"Rol actualizado: **{info['label']}** → {role_display}",
                                                 ephemeral=True)
 
     @config_role.autocomplete("role_type")

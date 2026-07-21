@@ -2,6 +2,7 @@ import discord
 import logging
 from database import get_or_create_guild_config, is_module_enabled, update_guild_config
 from services.logging_service import LoggingService
+from utils.helpers import safe_role_mention
 
 logger = logging.getLogger(__name__)
 
@@ -35,11 +36,12 @@ class AutoRoleService:
         is_update = config.role_auto_assign is not None
 
         update_guild_config(guild.id, role_auto_assign=role.id)
+        role_display = safe_role_mention(guild.id, role.id)
 
         if is_update:
-            return True, f"✅ El AutoRol ha sido actualizado.\n\nNuevo rol:\n{role.mention}"
+            return True, f"✅ El AutoRol ha sido actualizado.\n\nNuevo rol:\n{role_display}"
         else:
-            return True, f"✅ El AutoRol se ha configurado correctamente.\n\nRol:\n{role.mention}"
+            return True, f"✅ El AutoRol se ha configurado correctamente.\n\nRol:\n{role_display}"
 
     @staticmethod
     async def get_auto_role(guild: discord.Guild):
@@ -99,7 +101,7 @@ class AutoRoleService:
             await LoggingService.log_action(
                 bot, guild,
                 "Auto-rol · Asignación",
-                f"Se asignó el rol {role.mention} al unirse al servidor.",
+                f"Se asignó el rol {safe_role_mention(guild.id, role.id)} al unirse al servidor.",
                 discord.Color.blue(),
                 subject=member,
             )
