@@ -70,7 +70,7 @@ class Timestamps(commands.Cog):
         embed.add_field(name="Vista previa", value=discord_ts, inline=False)
         embed.add_field(name="Código (copiar y pegar)", value=f"`{discord_ts}`", inline=False)
         
-        await interaction.response.send_message(embed=embed)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
 async def setup(bot):

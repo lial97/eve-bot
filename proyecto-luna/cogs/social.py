@@ -109,10 +109,6 @@ class Social(commands.GroupCog, group_name="social"):
         name="media",
         description="Añadir, quitar o listar canales a vigilar",
     )
-    channel = app_commands.Group(
-        name="channel",
-        description="Canal (y rol) donde se publican las alertas",
-    )
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -194,47 +190,6 @@ class Social(commands.GroupCog, group_name="social"):
     # ----------------------------------------------------------------
     #  Canal destino + rol para {rol}
     # ----------------------------------------------------------------
-
-    @channel.command(name="set", description="Define el canal de alertas y el rol a mencionar")
-    @app_commands.default_permissions(administrator=True)
-    @app_commands.checks.has_permissions(administrator=True)
-    @app_commands.describe(
-        destino="Canal de texto para las alertas",
-        rol="Rol que se inserta en {rol} (opcional; omítelo para no mencionar)",
-    )
-    async def channel_set(
-        self,
-        interaction: discord.Interaction,
-        destino: discord.TextChannel,
-        rol: discord.Role | None = None,
-    ):
-        updates: dict = {"social_channel": destino.id}
-        if rol is not None:
-            updates["social_role"] = rol.id
-        update_guild_config(interaction.guild.id, **updates)
-
-        msg = f"Canal de redes sociales: {destino.mention}"
-        if rol is not None:
-            msg += f"\nRol para `{{rol}}`: {rol.mention}"
-        else:
-            config = get_or_create_guild_config(interaction.guild.id)
-            if config.social_role:
-                msg += f"\nRol actual (sin cambios): <@&{config.social_role}>"
-            else:
-                msg += "\nSin rol configurado — `{rol}` se omitirá en las plantillas."
-        await interaction.response.send_message(msg, ephemeral=True)
-
-    @channel.command(name="view", description="Muestra el canal y el rol de alertas")
-    @app_commands.default_permissions(administrator=True)
-    @app_commands.checks.has_permissions(administrator=True)
-    async def channel_view(self, interaction: discord.Interaction):
-        config = get_or_create_guild_config(interaction.guild.id)
-        ch = f"<#{config.social_channel}>" if config.social_channel else "No configurado"
-        role = f"<@&{config.social_role}>" if config.social_role else "No configurado"
-        await interaction.response.send_message(
-            f"Canal de alertas: {ch}\nRol `{{rol}}`: {role}",
-            ephemeral=True,
-        )
 
     @app_commands.command(name="status", description="Estado del módulo social en este servidor")
     @app_commands.default_permissions(administrator=True)

@@ -24,6 +24,31 @@ MODULE_DESCRIPTIONS = {
     "autorole": "Asignación automática de un rol a nuevos miembros",
     "lunagg": "Perfiles de LoL / TFT / PUBG estilo OP.GG (/lol, /tft, /pubg)",
 }
+
+# Tipos de canal configurables por /config channel: columna en GuildConfig + módulo
+# del que dependen (None = siempre disponible, no atado a un módulo específico).
+# "announcements" queda sin módulo porque lo usan tanto eve_online (noticias) como
+# el /broadcast del owner (cogs/owner.py), que no depende de ningún módulo activable.
+CHANNEL_TYPE_CONFIG = {
+    "welcome": {"label": "Canal de bienvenida", "column": "welcome_channel", "module": "welcome"},
+    "mod_logs": {"label": "Canal de moderación", "column": "mod_logs_channel", "module": "moderation"},
+    "verification": {"label": "Canal de verificación", "column": "verification_channel", "module": "moderation"},
+    "killmails": {"label": "Canal de killmails", "column": "killmails_channel", "module": "eve_online"},
+    "announcements": {"label": "Canal de anuncios", "column": "announcements_channel", "module": None},
+    "config_logs": {"label": "Canal de logs de configuración", "column": "config_logs_channel", "module": None},
+    "admin_logs": {"label": "Canal de logs de administración", "column": "admin_logs_channel", "module": None},
+    "social": {"label": "Canal de redes sociales", "column": "social_channel", "module": "social"},
+}
+
+# Tipos de rol configurables por /config role: misma idea que CHANNEL_TYPE_CONFIG.
+ROLE_TYPE_CONFIG = {
+    "verified": {"label": "Rol verificado", "column": "role_verified", "module": "moderation"},
+    "not_verified": {"label": "Rol no verificado", "column": "role_not_verified", "module": "moderation"},
+    "inactive": {"label": "Rol inactivo", "column": "role_inactive", "module": "roles"},
+    "new_account": {"label": "Rol cuenta nueva", "column": "role_new_account", "module": "moderation"},
+    "auto_assign": {"label": "Rol auto-asignado", "column": "role_auto_assign", "module": "autorole"},
+    "social": {"label": "Rol alertas sociales", "column": "social_role", "module": "social"},
+}
 from database import (
     add_to_automod_list,
     get_automod_list,
@@ -151,6 +176,67 @@ class ChannelSelectView(discord.ui.View):
         self.add_item(ChannelTypeSelect(admin_cog))
 
 
+class ModuleToggleSelect(discord.ui.Select):
+    """
+    Menú de /config module: lista los módulos habilitados globalmente en modules.json
+    junto con su estado actual (✅/❌) para este servidor. Elegir uno invierte su estado
+    al instante — evita que el admin tenga que escribir el nombre del módulo a mano y
+    se equivoque (antes era un parámetro de texto libre).
+    """
+
+    def __init__(self, admin_cog: "Admin", guild_id: int):
+        self.admin_cog = admin_cog
+        self.guild_id = guild_id
+        super().__init__(
+            placeholder="Selecciona un módulo para activar/desactivar...",
+            min_values=1,
+            max_values=1,
+            options=self._build_options(),
+        )
+
+    def _build_options(self) -> list[discord.SelectOption]:
+        modules = self.admin_cog._load_modules()
+        options = []
+        for name, data in modules.items():
+            if not data.get("enabled", False):
+                continue  # deshabilitado globalmente: no se puede alternar por servidor
+            guild_enabled = is_module_enabled(self.guild_id, name)
+            options.append(
+                discord.SelectOption(
+                    label=name,
+                    description=MODULE_DESCRIPTIONS.get(name, "")[:100],
+                    value=name,
+                    emoji="✅" if guild_enabled else "❌",
+                )
+            )
+        return options[:25]
+
+    async def callback(self, interaction: discord.Interaction):
+        module_name = self.values[0]
+        new_state = not is_module_enabled(self.guild_id, module_name)
+        toggle_guild_module(self.guild_id, module_name, new_state)
+        await sync_guild_commands(self.admin_cog.bot, interaction.guild)
+
+        self.options = self._build_options()
+        estado = "activado" if new_state else "desactivado"
+        await interaction.response.edit_message(
+            content=(
+                f"Módulo **{module_name}** {estado} para este servidor. "
+                f"Sus comandos ya se actualizaron en Discord.\n"
+                f"Selecciona otro módulo para seguir alternando."
+            ),
+            view=self.view,
+        )
+
+
+class ModuleToggleView(discord.ui.View):
+    """Vista de /config module. timeout=180 segundos, igual que ChannelSelectView."""
+
+    def __init__(self, admin_cog: "Admin", guild_id: int):
+        super().__init__(timeout=180)
+        self.add_item(ModuleToggleSelect(admin_cog, guild_id))
+
+
 class Admin(commands.Cog):
     """
     Cog de administración — gestiona la configuración del bot por servidor y los módulos activos.
@@ -200,6 +286,19 @@ class Admin(commands.Cog):
             if name.lower() == candidate:
                 return name
         return None
+
+    def _module_active(self, guild_id: int, module_name: str | None) -> bool:
+        """
+        True si un módulo está operativo en este servidor (habilitado globalmente
+        en modules.json Y activado para este guild). module_name=None significa
+        "sin módulo asociado" (config core, ej. config_logs) y siempre es True.
+        Usado por config_show y por los autocompletados de /config channel y /config role
+        para no ofrecer tipos que pertenecen a un módulo desactivado.
+        """
+        if module_name is None:
+            return True
+        modules = self._load_modules()
+        return bool(modules.get(module_name, {}).get("enabled")) and is_module_enabled(guild_id, module_name)
 
     def _get_config_channel(self, guild_id: int) -> discord.TextChannel | None:
         """
@@ -551,7 +650,7 @@ class Admin(commands.Cog):
 
         # Helper para saber si un módulo está realmente operativo en este guild
         def is_active(name):
-            return modules.get(name, {}).get("enabled") and is_module_enabled(guild_id, name)
+            return self._module_active(guild_id, name)
 
         # Canales base (siempre se muestran)
         embed.add_field(name="Canal de logs de config", value=fmt_ch(config.config_logs_channel), inline=True)
@@ -623,118 +722,111 @@ class Admin(commands.Cog):
     @config.command(name="channel")
     @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
-    @app_commands.describe(channel_type="Tipo de canal a configurar",
+    @app_commands.describe(channel_type="Tipo de canal a configurar (solo módulos activos en este servidor)",
                            destination="Canal de texto donde se aplicará la configuración")
-    @app_commands.choices(channel_type=[
-        app_commands.Choice(name="Canal de bienvenida", value="welcome"),
-        app_commands.Choice(name="Canal de moderación", value="mod_logs"),
-        app_commands.Choice(name="Canal de verificación", value="verification"),
-        app_commands.Choice(name="Canal de killmails", value="killmails"),
-        app_commands.Choice(name="Canal de anuncios", value="announcements"),
-        app_commands.Choice(name="Canal de logs de configuración", value="config_logs"),
-        app_commands.Choice(name="Canal de logs de administración", value="admin_logs"),
-        app_commands.Choice(name="Canal de redes sociales", value="social"),
-    ])
-    async def config_channel(self, interaction: discord.Interaction, channel_type: app_commands.Choice[str],
+    async def config_channel(self, interaction: discord.Interaction, channel_type: str,
                              destination: discord.TextChannel):
         """
         /config channel [tipo] [#canal] — asigna un canal a una función del bot.
         Discord resuelve el canal por nombre (no hay que copiar IDs manualmente).
         El valor se guarda en GuildConfig en la columna correspondiente al tipo elegido.
+        channel_type usa autocompletado filtrado por módulo activo (ver config_channel_autocomplete)
+        en vez de choices estáticos, porque Discord no permite que un choices= cambie según el guild.
         """
-        key_map = {
-            "welcome": "welcome_channel",
-            "mod_logs": "mod_logs_channel",
-            "verification": "verification_channel",
-            "killmails": "killmails_channel",
-            "announcements": "announcements_channel",
-            "config_logs": "config_logs_channel",
-            "admin_logs": "admin_logs_channel",
-            "social": "social_channel",
-        }
-        key_name = key_map.get(channel_type.value)
-        update_guild_config(interaction.guild.id, **{key_name: destination.id})
-        await LoggingService.log_action(
-            self.bot, interaction.guild,
-            "Configuración · Canal actualizado",
-            f"**{channel_type.name}** → {destination.mention}",
-            discord.Color.blue(),
-            actor=interaction.user,
-        )
-        await interaction.response.send_message(
-            f"Canal de configuración actualizado: **{channel_type.name}** → {destination.mention}", ephemeral=True)
-
-    @config.command(name="role")
-    @app_commands.default_permissions(administrator=True)
-    @app_commands.checks.has_permissions(administrator=True)
-    @app_commands.describe(role_type="Tipo de rol a configurar", target_role="Rol a asignar")
-    @app_commands.choices(role_type=[
-        app_commands.Choice(name="Rol verificado", value="verified"),
-        app_commands.Choice(name="Rol no verificado", value="not_verified"),
-        app_commands.Choice(name="Rol inactivo", value="inactive"),
-        app_commands.Choice(name="Rol cuenta nueva", value="new_account"),
-        app_commands.Choice(name="Rol auto-asignado", value="auto_assign"),
-    ])
-    async def config_role(self, interaction: discord.Interaction, role_type: app_commands.Choice[str],
-                          target_role: discord.Role):
-        """
-        /config role [tipo] [@rol] — asigna un rol de Discord a una función del bot.
-        Discord resuelve el rol por nombre. El valor se guarda en GuildConfig.
-        """
-        role_map = {
-            "verified": "role_verified",
-            "not_verified": "role_not_verified",
-            "inactive": "role_inactive",
-            "new_account": "role_new_account",
-            "auto_assign": "role_auto_assign",
-        }
-        key_name = role_map.get(role_type.value)
-        update_guild_config(interaction.guild.id, **{key_name: target_role.id})
-        await LoggingService.log_action(
-            self.bot, interaction.guild,
-            "Configuración · Rol actualizado",
-            f"**{role_type.name}** → {target_role.mention}",
-            discord.Color.blue(),
-            actor=interaction.user,
-        )
-        await interaction.response.send_message(f"Rol actualizado: **{role_type.name}** → {target_role.mention}",
-                                                ephemeral=True)
-
-    @config.command(name="module")
-    @app_commands.default_permissions(administrator=True)
-    @app_commands.checks.has_permissions(administrator=True)
-    @app_commands.describe(module_name="Nombre del módulo", action="Activar o desactivar el módulo")
-    @app_commands.choices(action=[
-        app_commands.Choice(name="Activar", value="enable"),
-        app_commands.Choice(name="Desactivar", value="disable"),
-    ])
-    async def config_module(self, interaction: discord.Interaction, module_name: str, action: app_commands.Choice[str]):
-        """/config module [nombre] [enable|disable] — activa o desactiva un módulo para este servidor."""
-        modules = self._load_modules()
-        normalized = self._normalize_module_name(module_name, modules)
-        if normalized is None:
-            await interaction.response.send_message("Ese módulo no existe en modules.json.", ephemeral=True)
-            return
-
-        globally_enabled = modules.get(normalized, {}).get("enabled", False)
-        if not globally_enabled:
+        info = CHANNEL_TYPE_CONFIG.get(channel_type)
+        if info is None or not self._module_active(interaction.guild.id, info["module"]):
             await interaction.response.send_message(
-                f"Este módulo está deshabilitado globalmente en `modules.json`; "
-                f"actívalo ahí y reinicia el bot antes de habilitarlo por servidor.",
+                "Ese tipo de canal no existe o pertenece a un módulo desactivado en este servidor. "
+                "Elige una de las sugerencias del autocompletado.",
                 ephemeral=True,
             )
             return
 
-        desired_state = action.value == "enable"
-        toggle_guild_module(interaction.guild.id, normalized, desired_state)
+        update_guild_config(interaction.guild.id, **{info["column"]: destination.id})
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Configuración · Canal actualizado",
+            f"**{info['label']}** → {destination.mention}",
+            discord.Color.blue(),
+            actor=interaction.user,
+        )
+        await interaction.response.send_message(
+            f"Canal de configuración actualizado: **{info['label']}** → {destination.mention}", ephemeral=True)
 
-        await interaction.response.defer(ephemeral=True)
-        await sync_guild_commands(self.bot, interaction.guild)
+    @config_channel.autocomplete("channel_type")
+    async def config_channel_autocomplete(self, interaction: discord.Interaction, current: str):
+        current = current.lower()
+        choices = []
+        for value, info in CHANNEL_TYPE_CONFIG.items():
+            if not self._module_active(interaction.guild_id, info["module"]):
+                continue
+            if current in value.lower() or current in info["label"].lower():
+                choices.append(app_commands.Choice(name=info["label"], value=value))
+        return choices[:25]
 
-        await interaction.followup.send(
-            f"Módulo **{normalized}** {'activado' if desired_state else 'desactivado'} para este servidor. "
-            f"Sus comandos ya se actualizaron en Discord.",
-            ephemeral=True)
+    @config.command(name="role")
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.describe(role_type="Tipo de rol a configurar (solo módulos activos en este servidor)",
+                           target_role="Rol a asignar")
+    async def config_role(self, interaction: discord.Interaction, role_type: str,
+                          target_role: discord.Role):
+        """
+        /config role [tipo] [@rol] — asigna un rol de Discord a una función del bot.
+        Discord resuelve el rol por nombre. El valor se guarda en GuildConfig.
+        role_type usa autocompletado filtrado por módulo activo, igual que config_channel.
+        """
+        info = ROLE_TYPE_CONFIG.get(role_type)
+        if info is None or not self._module_active(interaction.guild.id, info["module"]):
+            await interaction.response.send_message(
+                "Ese tipo de rol no existe o pertenece a un módulo desactivado en este servidor. "
+                "Elige una de las sugerencias del autocompletado.",
+                ephemeral=True,
+            )
+            return
+
+        update_guild_config(interaction.guild.id, **{info["column"]: target_role.id})
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "Configuración · Rol actualizado",
+            f"**{info['label']}** → {target_role.mention}",
+            discord.Color.blue(),
+            actor=interaction.user,
+        )
+        await interaction.response.send_message(f"Rol actualizado: **{info['label']}** → {target_role.mention}",
+                                                ephemeral=True)
+
+    @config_role.autocomplete("role_type")
+    async def config_role_autocomplete(self, interaction: discord.Interaction, current: str):
+        current = current.lower()
+        choices = []
+        for value, info in ROLE_TYPE_CONFIG.items():
+            if not self._module_active(interaction.guild_id, info["module"]):
+                continue
+            if current in value.lower() or current in info["label"].lower():
+                choices.append(app_commands.Choice(name=info["label"], value=value))
+        return choices[:25]
+
+    @config.command(name="module")
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
+    async def config_module(self, interaction: discord.Interaction):
+        """
+        /config module — abre un menú desplegable para activar/desactivar módulos
+        de este servidor, en vez de pedir el nombre por texto (evita errores de tipeo).
+        """
+        view = ModuleToggleView(self, interaction.guild.id)
+        if not view.children[0].options:
+            await interaction.response.send_message(
+                "No hay módulos habilitados globalmente en `modules.json` para alternar.",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.send_message(
+            "Elige un módulo para activarlo o desactivarlo en este servidor:",
+            view=view,
+            ephemeral=True,
+        )
 
     @config.command(name="automod_setup")
     @app_commands.default_permissions(administrator=True)

@@ -7,6 +7,118 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-21 — UX de `/config`: filtrado por módulo activo, menú de módulos, `/timestamp` efímero
+
+### Motivo
+
+Feedback directo del usuario sobre el bot en uso real:
+
+1. `/config channel` ofrecía tipos de canal de módulos desactivados (ej. `killmails`
+   con `eve_online` apagado) — no tenía sentido pedir un canal que ningún módulo
+   activo iba a usar.
+2. `/config role` no permitía configurar el **rol de alertas sociales**
+   (`GuildConfig.social_role`), a pesar de que la columna ya existía y `/config show`
+   ya la mostraba. Esa función vivía duplicada en `/social channel set`, generando
+   dos caminos para lo mismo.
+3. `/config module` pedía el nombre del módulo como texto libre: fácil de escribir
+   mal, sin pista de qué módulos existen.
+4. `/timestamp` respondía en público — el resultado (el código `<t:…:…>`) solo lo
+   necesita quien lo pidió; la respuesta visible generaba ruido de comandos en el canal.
+
+### 1. `/config channel` y `/config role` — solo tipos de módulos activos
+
+**Problema técnico:** `channel_type`/`role_type` usaban `@app_commands.choices(...)`,
+una lista **estática** fijada al registrar el comando. Discord no permite que esa
+lista cambie según el servidor que la consulta, así que no se podía "ocultar"
+`killmails` solo en guilds con `eve_online` apagado usando choices.
+
+**Fix:** se reemplazó `choices` por un parámetro `str` + `@<comando>.autocomplete(...)`
+(mismo patrón ya usado en `togglemodulo`/`recargar`), que sí puede evaluar el guild
+de la interacción en cada tecleo.
+
+| Pieza nueva | Qué hace |
+|-------------|----------|
+| `CHANNEL_TYPE_CONFIG` / `ROLE_TYPE_CONFIG` (dicts en `cogs/admin.py`) | Por tipo: `label`, columna de `GuildConfig`, y el `module` del que depende (`None` = siempre disponible) |
+| `Admin._module_active(guild_id, module_name)` | Habilitado globalmente en `modules.json` **y** activado en ese guild. Reemplaza el closure `is_active` que antes solo vivía dentro de `config_show` |
+| `config_channel_autocomplete` / `config_role_autocomplete` | Filtran las sugerencias con `_module_active`; el comando valida el mismo mapa antes de escribir en la DB (rechaza valores tecleados a mano que no correspondan) |
+
+Mapeo aplicado:
+
+| Canal | Módulo | Rol | Módulo |
+|-------|--------|-----|--------|
+| `welcome` | `welcome` | `verified` / `not_verified` / `new_account` | `moderation` |
+| `mod_logs` / `verification` | `moderation` | `inactive` | `roles` |
+| `killmails` | `eve_online` | `auto_assign` | `autorole` |
+| `social` | `social` | `social` | `social` |
+| `config_logs` / `admin_logs` / `announcements` | *(siempre disponibles)* | — | — |
+
+`announcements` se dejó sin módulo asociado a propósito: lo usa tanto
+`eve_online` (noticias) como `/broadcast` del owner (`cogs/owner.py`), que no
+depende de ningún módulo activable — gatearlo por `eve_online` habría roto esa
+segunda función.
+
+### 2. Rol de alertas sociales centralizado en `/config role` + `/config channel`
+
+- `/config role` ahora incluye el choice **"Rol alertas sociales"** → columna
+  `social_role` (vía autocomplete, sujeto al filtro de módulo `social`).
+- `/config channel` ya tenía el tipo `social` → `social_channel`.
+- Con ambos cubiertos por `/config`, se **eliminaron `/social channel set` y
+  `/social channel view`** de `cogs/social.py` (junto con el grupo `channel` que
+  los contenía) para no tener dos caminos configurando lo mismo. `/social` queda
+  enfocado solo en la watchlist: `media add|remove|list` + `status` (lectura).
+
+### 3. `/config module` — menú desplegable en vez de texto libre
+
+Se quitaron los parámetros `module_name` (texto) y `action` (choices) del
+comando. Ahora `/config module` (sin argumentos) abre un `discord.ui.Select`
+con todos los módulos habilitados globalmente en `modules.json`, marcados
+✅/❌ según su estado en ese servidor. Elegir un módulo lo alterna al instante,
+llama a `sync_guild_commands` y refresca el propio menú para seguir alternando
+otros módulos sin reabrir el comando.
+
+| Pieza nueva | Detalle |
+|-------------|---------|
+| `ModuleToggleSelect` (`cogs/admin.py`) | Reutiliza el patrón de `ChannelTypeSelect`/`ChannelSelect`, ya presente en el archivo pero sin conectar a ningún comando hasta ahora |
+| `ModuleToggleView` | `timeout=180`, igual que `ChannelSelectView` |
+| `config_module` | Sin parámetros; valida que existan módulos globalmente activos antes de mostrar el menú |
+
+`/togglemodulo` (comando de una sola línea, con autocomplete) no se tocó —
+sigue siendo la vía rápida por texto para quien la prefiera.
+
+### 4. `/timestamp` — respuesta efímera
+
+Una línea en `cogs/timestamps.py`: `send_message(embed=embed)` →
+`send_message(embed=embed, ephemeral=True)`. Solo quien ejecuta el comando ve
+el timestamp generado; evita ensuciar el canal con resultados que nadie más
+necesita ver.
+
+### Archivos tocados
+
+| Archivo | Cambio |
+|---------|--------|
+| `cogs/admin.py` | `CHANNEL_TYPE_CONFIG`, `ROLE_TYPE_CONFIG`, `_module_active`, autocompletados de `config_channel`/`config_role`, `ModuleToggleSelect`/`ModuleToggleView`, `config_module` reescrito, `config_show` reutiliza `_module_active` |
+| `cogs/social.py` | Eliminado grupo `channel` (`channel_set`, `channel_view`) |
+| `cogs/timestamps.py` | `/timestamp` con `ephemeral=True` |
+| `documentacion/historial/bitacora.md` | Esta entrada |
+
+### Verificación
+
+1. `python -m py_compile cogs/admin.py cogs/social.py cogs/timestamps.py` → sin errores.
+2. Revisión manual: sin referencias colgantes a `/social channel` ni a los
+   `Choice` estáticos eliminados (`grep` sobre el repo).
+3. **Pendiente (recomendado antes de deploy):** probar en un servidor real —
+   `/config channel` y `/config role` con `eve_online` apagado (no debe sugerir
+   `killmails` ni verse afectado el resto); `/config module` alternando dos o
+   tres módulos seguidos desde el mismo menú; `/timestamp` confirmando que solo
+   el autor ve la respuesta.
+
+### Estado
+
+Implementado en rama `server-oracle` (cambios en working tree), pendiente de
+commit/deploy.
+
+---
+
 ## 2026-07-20 — Auditoría de código: caché autorole, sync por guild, APIs sociales
 
 ### Motivo
@@ -1424,5 +1536,5 @@ Uso normal:
 
 ---
 
-*Última actualización: 20 de julio de 2026 — auditoría de código (caché autorole, sync, APIs, GuildModule).*
+*Última actualización: 21 de julio de 2026 — UX de `/config` (filtrado por módulo, menú de módulos, `/timestamp` efímero).*
 
