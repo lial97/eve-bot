@@ -87,10 +87,6 @@ INACTIVITY_DAYS = int(os.getenv("INACTIVITY_DAYS", "90"))
 # Se convierte a int solo si el valor existe, para no crashear si no está en .env.
 EVE_CORP_ID = int(os.getenv("EVE_CORP_ID")) if os.getenv("EVE_CORP_ID") else None
 
-# ID de la región de Jita (el hub principal de mercado en EVE).
-# Lo usa cogs/eve_online/prices.py para consultar precios. 10000002 = The Forge (región de Jita).
-EVE_REGION_JITA = int(os.getenv("EVE_REGION_JITA", "10000002"))
-
 # API key de Anthropic para el fit advisor con Claude AI.
 # Solo necesaria si el módulo eve_online está habilitado en modules.json.
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")

@@ -7,6 +7,111 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-21 (sexta) — `/precio`: fuzzy match ("¿quisiste decir?"), parámetro `sistema`, embed enriquecido
+
+### Motivo
+
+El usuario mostró un bot de referencia (MarketBot) y pidió que `/precio` se
+comportara igual: sugerir el ítem correcto cuando el nombre no coincide
+exacto (ej. "pionner" → "¿quisiste decir Pioneer?"), poder elegir el
+sistema/hub de mercado a consultar (no solo Jita fijo), y un embed con
+Sell/Buy mostrando cantidad de órdenes + volumen total + lowest/average.
+
+### Por qué hacía falta infraestructura nueva
+
+ESI (la API oficial de EVE) no tiene búsqueda flexible: `/universe/ids/`
+exige coincidencia EXACTA de nombre (ya documentado así en el código
+existente). Tampoco permite consultar mercado por sistema, solo por región
+(aunque cada orden sí trae `system_id`, filtrable del lado del bot). Ninguna
+de las dos cosas se podía resolver solo llamando a ESI distinto — hubo que
+construir un índice propio y una tabla de hubs.
+
+### Diseño implementado
+
+**Índice local de items + fuzzy match** (`utils/eve_api.py`):
+- `refresh_market_item_index()`: trae todos los `type_id` con mercado activo
+  vía `/markets/prices/` (16,002 en la prueba real) y resuelve sus nombres
+  en lotes de 1000 vía `/universe/names/` (límite de ESI por request).
+  Se refresca 1 vez al día con `@tasks.loop(hours=24)` en `Prices.cog_load`
+  (mismo patrón que `zkill.py`/`social.py` en el propio paquete).
+- `find_item_match(query)`: exacto (insensible a mayúsculas) primero: si no
+  hay, fuzzy match contra todo el índice con `rapidfuzz` (nueva dependencia).
+  Score >= 70 se acepta como sugerencia; por debajo se descarta como
+  demasiado incierto.
+- **Ajuste tras probar contra el índice real (16k items):** el scorer inicial
+  (`fuzz.WRatio`) le daba a "pionner" un mejor match con "Executioner" que
+  con "Pioneer", porque WRatio pondera coincidencias parciales/substring —
+  mal criterio para nombres cortos de items. Se cambió a `fuzz.ratio`
+  (comparación de cadena completa), que sí prioriza "Pioneer" (71.4 vs 55.6
+  de "Executioner"). Verificado con la API real, no solo con un índice de
+  prueba armado a mano.
+- Si el índice está vacío (bot recién arrancado, sin refresh todavía) o no
+  hay ningún candidato razonable, `/precio` cae a una resolución exacta en
+  vivo contra ESI (`search_item_type`, el comportamiento de antes) antes de
+  rendirse.
+
+**Parámetro `sistema`** (`EVE_HUBS` en `utils/eve_api.py`):
+- Tabla estática con los 5 hubs comerciales grandes de EVE (IDs estables,
+  no cambian): Jita (`system_id` 30000142, región The Forge 10000002),
+  Amarr (Domain), Dodixie (Sinq Laison), Rens (Heimatar), Hek (Metropolis).
+- `/precio` gana el parámetro `sistema` con esos 5 como choices fijos
+  (default: Jita). Las órdenes se piden por región (única forma que permite
+  ESI) y se filtran client-side por `system_id` del hub elegido.
+- `EVE_REGION_JITA` (config.py) quedó sin uso tras este cambio — se eliminó
+  del código; sigue en `.env` pero ya no se lee (inofensivo, se puede borrar
+  cuando se quiera).
+
+**Embed enriquecido** (`cogs/eve_online/prices.py`):
+- `summarize_orders` ahora también suma `volume_remain` de las órdenes
+  (antes solo daba `best`/`average`/`count`).
+- Título = nombre del ítem resuelto, descripción "Price information for
+  {hub}", campo de advertencia solo si no fue coincidencia exacta, y
+  bloques **Sell**/**Buy** con `(N orders, M items)` + Lowest/Highest +
+  Average — mismo formato que la referencia.
+
+### Archivos tocados
+
+| Archivo | Cambio |
+|---------|--------|
+| `requerimientos.txt` | `rapidfuzz>=3.9.0` |
+| `utils/eve_api.py` | `EVE_HUBS`, índice local (`_market_item_index`, `fetch_market_type_ids`, `resolve_type_names`, `refresh_market_item_index`, `market_item_index_size`), `find_item_match()` |
+| `cogs/eve_online/prices.py` | Reescrito: parámetro `sistema`, fuzzy match, filtrado por `system_id`, `summarize_orders` con volumen, embed nuevo, tarea `refresh_item_index` |
+| `config.py` | Eliminado `EVE_REGION_JITA` (sin uso, reemplazado por `EVE_HUBS`) |
+| `documentacion/historial/bitacora.md` | Esta entrada |
+
+### Verificación
+
+1. `python -m py_compile` sobre todo el proyecto + `import main` → sin errores.
+2. `find_item_match` probado con índice simulado (3 items) y luego con el
+   **índice real de ESI** (16,002 items): `"pionner"` → `Pioneer` (score
+   71.4), `"raven"` → exacto, `"megatron"` → `Megathron` (82.4).
+3. `summarize_orders` probado con datos simulados que replican el ejemplo
+   del usuario: da exactamente `1,395 items` de volumen en Sell, igual que
+   la referencia.
+4. Flujo completo probado contra ESI real: índice cargado → fuzzy match de
+   "pionner" → `type_id` de Pioneer → órdenes de la región de Jita → filtro
+   a Jita el sistema exacto (36 de 51 órdenes de venta eran de Jita, el
+   resto de otros sistemas de The Forge) → lowest/highest calculados.
+5. **Pendiente:** probar `/precio` de verdad en Discord (el flujo completo
+   vía slash command, con el embed final) y confirmar que la tarea de
+   refresco diario arranca sin bloquear la carga del bot.
+
+### Limitación conocida (no bloqueante)
+
+`fuzz.ratio` no maneja bien typos por transposición de letras (ej. "ravne"
+en vez de "raven" puede matchear con otra palabra parecida en vez de
+"Raven"). No se resolvió porque el caso concreto pedido (`pionner` →
+`Pioneer`) sí funciona correctamente; si en el futuro se necesita más
+precisión, evaluar combinar varios scorers de rapidfuzz o Damerau-Levenshtein.
+
+### Estado
+
+Implementado, pendiente de commit/push/pull/reinicio en Oracle. `rapidfuzz`
+debe instalarse en el venv del servidor (`pip install -r requerimientos.txt`
+o `uv sync`) antes de reiniciar el bot.
+
+---
+
 ## 2026-07-21 (quinta) — Retroalimentación al alternar módulos + confirmación al desactivar `admin`
 
 ### Motivo
@@ -1863,5 +1968,5 @@ Uso normal:
 
 ---
 
-*Última actualización: 21 de julio de 2026 — retroalimentación al activar/desactivar módulos + confirmación al desactivar `admin`.*
+*Última actualización: 21 de julio de 2026 — `/precio`: fuzzy match, parámetro `sistema` y embed enriquecido estilo MarketBot.*
 

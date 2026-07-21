@@ -1,6 +1,9 @@
+import asyncio
 import aiohttp
 import logging
 from urllib.parse import quote_plus
+
+from rapidfuzz import fuzz, process
 
 from config import BOT_USER_AGENT
 
@@ -112,11 +115,138 @@ async def search_item_type(item_name: str) -> int | None:
     return int(inventory_types[0]["id"])
 
 
+# ----------------------------------------------------------------
+#  Hubs de mercado (para el parámetro `sistema` de /precio)
+# ----------------------------------------------------------------
+# IDs estables de EVE Online (no cambian): los 5 hubs comerciales grandes.
+# ESI solo permite consultar órdenes por REGIÓN, no por sistema — por eso
+# cada hub trae su region_id (para pedir las órdenes) y su system_id (para
+# filtrar del lado del bot, ya que cada orden de ESI trae system_id).
+EVE_HUBS: dict[str, dict] = {
+    "jita":    {"label": "Jita",    "system_id": 30000142, "region_id": 10000002},  # The Forge
+    "amarr":   {"label": "Amarr",   "system_id": 30002187, "region_id": 10000043},  # Domain
+    "dodixie": {"label": "Dodixie", "system_id": 30002659, "region_id": 10000032},  # Sinq Laison
+    "rens":    {"label": "Rens",    "system_id": 30002510, "region_id": 10000030},  # Heimatar
+    "hek":     {"label": "Hek",     "system_id": 30002053, "region_id": 10000042},  # Metropolis
+}
+
+
+# ----------------------------------------------------------------
+#  Índice local de items comerciables (para fuzzy match tipo "¿quisiste decir?")
+# ----------------------------------------------------------------
+# ESI no tiene búsqueda flexible: /universe/ids/ exige coincidencia exacta.
+# Por eso mantenemos nuestro propio índice {type_id: nombre}, refrescado
+# periódicamente (ver cogs/eve_online/prices.py, tarea @tasks.loop(hours=24)),
+# y hacemos el fuzzy match nosotros mismos con rapidfuzz sobre ese índice.
+_market_item_index: dict[int, str] = {}
+
+
+def market_item_index_size() -> int:
+    """Cuántos items hay cargados en el índice — 0 si aún no se refrescó nunca."""
+    return len(_market_item_index)
+
+
+async def fetch_market_type_ids() -> list[int] | None:
+    """
+    Trae todos los type_id que tienen mercado activo en EVE (unos pocos miles,
+    no todo el juego). Es la fuente del índice local de items: solo nos interesan
+    los que realmente se pueden comprar/vender, no blueprints, skins, etc.
+    """
+    result = await fetch_json(f"{ESI_BASE}/markets/prices/")
+    if not result:
+        return None
+    return [entry["type_id"] for entry in result if "type_id" in entry]
+
+
+async def resolve_type_names(type_ids: list[int]) -> dict[int, str]:
+    """
+    Resuelve una lista de type_id a sus nombres vía /universe/names/, en lotes
+    de 1000 (límite de ESI por request). Una pequeña pausa entre lotes evita
+    saturar la API cuando el índice completo son varios miles de IDs.
+    """
+    names: dict[int, str] = {}
+    chunk_size = 1000
+    for i in range(0, len(type_ids), chunk_size):
+        chunk = type_ids[i:i + chunk_size]
+        result = await post_json(f"{ESI_BASE}/universe/names/", chunk)
+        for entry in result or []:
+            if entry.get("category") == "inventory_type":
+                names[entry["id"]] = entry["name"]
+        if i + chunk_size < len(type_ids):
+            await asyncio.sleep(0.2)
+    return names
+
+
+async def refresh_market_item_index() -> int:
+    """
+    Reconstruye el índice local de items comerciables desde cero.
+    Retorna cuántos items quedaron indexados (0 si falló la descarga de IDs;
+    el índice anterior se conserva en ese caso, para no dejar /precio sin
+    fuzzy match por una falla temporal de ESI).
+    Se llama 1 vez al día desde cogs/eve_online/prices.py.
+    """
+    type_ids = await fetch_market_type_ids()
+    if not type_ids:
+        logger.warning("No se pudo refrescar el índice de items de mercado (ESI sin datos).")
+        return 0
+
+    names = await resolve_type_names(type_ids)
+    if not names:
+        logger.warning("No se pudieron resolver nombres para el índice de items de mercado.")
+        return 0
+
+    _market_item_index.clear()
+    _market_item_index.update(names)
+    logger.info("Índice de items de mercado actualizado: %d items.", len(_market_item_index))
+    return len(_market_item_index)
+
+
+def find_item_match(query: str) -> dict | None:
+    """
+    Busca `query` en el índice local de items comerciables.
+    Retorna {"type_id": int, "name": str, "exact": bool, "score": float} o None
+    si no hay ningún candidato razonable (o si el índice todavía está vacío).
+
+    Flujo:
+      1. Coincidencia exacta (insensible a mayúsculas) — no hace falta fuzzy.
+      2. Si no hay exacta, fuzzy match contra todos los nombres del índice.
+         score >= 70 se considera un candidato válido para el "¿quisiste
+         decir?"; por debajo de eso se descarta como demasiado incierto.
+    Nota: no es async porque no hace ninguna llamada de red — todo corre
+    contra el índice ya cargado en memoria.
+    """
+    if not _market_item_index:
+        return None
+
+    query_norm = query.strip()
+    if not query_norm:
+        return None
+
+    for type_id, name in _market_item_index.items():
+        if name.lower() == query_norm.lower():
+            return {"type_id": type_id, "name": name, "exact": True, "score": 100.0}
+
+    # fuzz.ratio (similitud de cadena completa) en vez de WRatio: WRatio pondera
+    # coincidencias parciales/substring, lo que con nombres cortos de items da
+    # falsos positivos raros — probado en vivo: "pionner" matcheaba mejor con
+    # "Executioner" que con "Pioneer" por WRatio, porque "pionner" es substring
+    # parcial de "Executioner" según su heurística. fuzz.ratio compara la
+    # palabra completa y no tiene ese problema.
+    match = process.extractOne(query_norm, _market_item_index, scorer=fuzz.ratio)
+    if match is None:
+        return None
+
+    name, score, type_id = match
+    if score < 70:
+        return None
+    return {"type_id": type_id, "name": name, "exact": False, "score": float(score)}
+
+
 async def fetch_market_orders(type_id: int, region_id: int, order_type: str) -> list | None:
     """
     Descarga las órdenes de mercado activas de un item en una región.
-    type_id: obtenido con search_item_type()
-    region_id: en config.py está EVE_REGION_JITA (10000002 = The Forge)
+    type_id: obtenido con find_item_match() o search_item_type()
+    region_id: el de alguno de los hubs en EVE_HUBS (10000002 = The Forge/Jita, por defecto)
     order_type: "buy" para órdenes de compra, "sell" para órdenes de venta, "all" para ambas.
     Retorna una lista de órdenes o None si falla la consulta.
     Lo usa cogs/prices.py para mostrar el precio de compra/venta al usuario.
