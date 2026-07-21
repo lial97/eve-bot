@@ -7,6 +7,72 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-21 (séptima) — `format_isk` abrevia M/B + fix `pyproject.toml` sin `rapidfuzz`
+
+### Motivo
+
+El usuario pidió que las cantidades grandes de ISK (frecuentes en `/precio`
+y en los killmails de `/zkill`) se muestren abreviadas para que sean
+legibles: a partir de 1.000.000 ISK como `M`, y a partir de 1.000.000.000
+ISK (mil millones) como `B` — cada escalón de 3 ceros, igual que el propio
+cliente de EVE Online. Se aclaró explícitamente con el usuario porque su
+primer mensaje sugería un umbral de B distinto (1.000.000 de M en vez de
+1.000 de M), que en la práctica casi nunca se alcanzaría.
+
+De paso quedó pendiente de la ronda anterior (`/precio` con fuzzy match):
+`rapidfuzz` se había agregado a `requerimientos.txt` pero no a
+`pyproject.toml`/`uv.lock`, el mismo bug que ya documenta este archivo para
+`pytesseract`/`Pillow` en una entrada anterior. Se corrige ahora.
+
+### Cambio: `format_isk` (`utils/helpers.py`)
+
+- `< 1.000.000` → sin cambios, `"1,500.50 ISK"`.
+- `>= 1.000.000` → `"1.50M ISK"`.
+- `>= 1.000.000.000` → `"1.50B ISK"`.
+- **Caso límite corregido durante la prueba:** `999,999,999 / 1,000,000` con
+  2 decimales redondea a `1000.00`, lo que mostraba `"1,000.00M ISK"` en vez
+  de subir a B. Se agregó una comprobación: si el valor escalado a M
+  redondea a >= 1000, se recalcula en B.
+- Como todos los llamadores (`cogs/eve_online/prices.py`,
+  `cogs/eve_online/zkill.py`, `cogs/admin.py` en `/config show`) ya usaban
+  esta misma función, el cambio los cubre a los tres sin tocarlos.
+
+### Fix: `rapidfuzz` faltaba en `pyproject.toml`/`uv.lock`
+
+`uv sync` (método recomendado en la guía de instalación) lee
+`pyproject.toml`/`uv.lock`, no `requerimientos.txt`. Se agregó
+`rapidfuzz>=3.9.0` a `pyproject.toml` y se regeneró `uv.lock` con
+`uv lock`. En el servidor real el `.venv` resultó estar creado con el
+método tradicional (`python3 -m venv` + `pip`, Opción B de la guía), así
+que no bloqueó el deploy de la ronda anterior, pero queda corregido para
+quien use `uv sync` en el futuro.
+
+### Archivos tocados
+
+| Archivo | Cambio |
+|---------|--------|
+| `utils/helpers.py` | `format_isk` abrevia M/B con manejo del caso límite de redondeo |
+| `pyproject.toml` | Agregado `rapidfuzz>=3.9.0` a `dependencies` |
+| `uv.lock` | Regenerado con `uv lock` (incluye `rapidfuzz` 3.14.5) |
+| `documentacion/historial/bitacora.md` | Esta entrada |
+
+### Verificación
+
+1. `python -m py_compile` sobre todo el proyecto + `import main` → sin errores.
+2. `format_isk` probado con 13 casos (incluyendo 0, `None`, justo bajo 1M,
+   justo bajo 1B, negativos, y el caso límite de redondeo `999,999,999` →
+   confirmado que ahora da `1.00B ISK` en vez de `1,000.00M ISK`).
+3. `uv lock` corrió sin conflictos, `rapidfuzz` aparece en `uv.lock`.
+
+### Estado
+
+Implementado, pendiente de commit/push/pull/reinicio en Oracle. El fix de
+`pyproject.toml`/`uv.lock` no requiere ninguna acción extra en el servidor
+más allá del deploy normal (el `.venv` ya tiene `rapidfuzz` instalado ahí
+desde la ronda anterior).
+
+---
+
 ## 2026-07-21 (sexta) — `/precio`: fuzzy match ("¿quisiste decir?"), parámetro `sistema`, embed enriquecido
 
 ### Motivo
@@ -1968,5 +2034,5 @@ Uso normal:
 
 ---
 
-*Última actualización: 21 de julio de 2026 — `/precio`: fuzzy match, parámetro `sistema` y embed enriquecido estilo MarketBot.*
+*Última actualización: 21 de julio de 2026 — `format_isk` abrevia M/B en precios y kills + fix `rapidfuzz` en `pyproject.toml`.*
 
