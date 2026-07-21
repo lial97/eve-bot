@@ -49,6 +49,24 @@ ROLE_TYPE_CONFIG = {
     "auto_assign": {"label": "Rol auto-asignado", "column": "role_auto_assign", "module": "autorole"},
     "social": {"label": "Rol alertas sociales", "column": "social_role", "module": "social"},
 }
+
+MODULES_PATH = Path(__file__).parent.parent / "modules.json"
+
+
+def load_modules() -> dict[str, Any]:
+    """
+    Lee modules.json y devuelve el dict de módulos ({} si el archivo no existe).
+    Función libre (no método de Admin) para que ModuleToggleSelect la use sin
+    depender de una instancia del cog — main.py también la usa para el asistente
+    de módulos al entrar a un servidor nuevo (ver on_guild_join).
+    """
+    try:
+        with open(MODULES_PATH, encoding="utf-8") as modules_file:
+            return json.load(modules_file).get("modules", {})
+    except FileNotFoundError:
+        return {}
+
+
 from database import (
     add_to_automod_list,
     get_automod_list,
@@ -178,14 +196,19 @@ class ChannelSelectView(discord.ui.View):
 
 class ModuleToggleSelect(discord.ui.Select):
     """
-    Menú de /config module: lista los módulos habilitados globalmente en modules.json
-    junto con su estado actual (✅/❌) para este servidor. Elegir uno invierte su estado
-    al instante — evita que el admin tenga que escribir el nombre del módulo a mano y
-    se equivoque (antes era un parámetro de texto libre).
+    Menú de módulos: lista los habilitados globalmente en modules.json junto con
+    su estado actual (✅/❌) para un servidor concreto. Elegir uno invierte su
+    estado al instante — evita que el admin tenga que escribir el nombre del
+    módulo a mano y se equivoque.
+
+    Toma `bot` + `guild_id` en vez de una instancia del cog Admin para poder
+    usarse también desde main.py (asistente al entrar a un servidor nuevo, ver
+    `on_guild_join`), incluyendo por DM — ahí `interaction.guild` es None, así
+    que todo se resuelve contra `self.guild_id` en vez de la interacción.
     """
 
-    def __init__(self, admin_cog: "Admin", guild_id: int):
-        self.admin_cog = admin_cog
+    def __init__(self, bot: commands.Bot, guild_id: int):
+        self.bot = bot
         self.guild_id = guild_id
         super().__init__(
             placeholder="Selecciona un módulo para activar/desactivar...",
@@ -195,7 +218,7 @@ class ModuleToggleSelect(discord.ui.Select):
         )
 
     def _build_options(self) -> list[discord.SelectOption]:
-        modules = self.admin_cog._load_modules()
+        modules = load_modules()
         options = []
         for name, data in modules.items():
             if not data.get("enabled", False):
@@ -211,11 +234,41 @@ class ModuleToggleSelect(discord.ui.Select):
             )
         return options[:25]
 
+    async def _can_manage(self, interaction: discord.Interaction) -> bool:
+        """
+        Verifica permisos de administrador contra el guild real (self.guild_id),
+        no contra interaction.guild — este menú puede llegar por DM (asistente de
+        bienvenida) donde interaction.guild es None y interaction.user no trae
+        guild_permissions. Necesario porque, a diferencia de /config module (ya
+        protegido por el check del slash command), este Select también se manda
+        como mensaje normal a un canal en el fallback sin invite tracking.
+        """
+        guild = self.bot.get_guild(self.guild_id)
+        if guild is None:
+            return False
+        member = guild.get_member(interaction.user.id)
+        if member is None:
+            try:
+                member = await guild.fetch_member(interaction.user.id)
+            except discord.HTTPException:
+                return False
+        return member.guild_permissions.administrator
+
     async def callback(self, interaction: discord.Interaction):
+        if not await self._can_manage(interaction):
+            await interaction.response.send_message(
+                "Solo un administrador de ese servidor puede cambiar los módulos.",
+                ephemeral=True,
+            )
+            return
+
         module_name = self.values[0]
         new_state = not is_module_enabled(self.guild_id, module_name)
         toggle_guild_module(self.guild_id, module_name, new_state)
-        await sync_guild_commands(self.admin_cog.bot, interaction.guild)
+
+        guild = self.bot.get_guild(self.guild_id)
+        if guild is not None:
+            await sync_guild_commands(self.bot, guild)
 
         self.options = self._build_options()
         estado = "activado" if new_state else "desactivado"
@@ -230,11 +283,15 @@ class ModuleToggleSelect(discord.ui.Select):
 
 
 class ModuleToggleView(discord.ui.View):
-    """Vista de /config module. timeout=180 segundos, igual que ChannelSelectView."""
+    """
+    Vista reutilizable del menú de módulos. timeout más largo que ChannelSelectView
+    (900s por defecto) porque el uso principal —el asistente al entrar a un
+    servidor— puede tardar en revisarse; /config module puede pasar otro valor.
+    """
 
-    def __init__(self, admin_cog: "Admin", guild_id: int):
-        super().__init__(timeout=180)
-        self.add_item(ModuleToggleSelect(admin_cog, guild_id))
+    def __init__(self, bot: commands.Bot, guild_id: int, timeout: float | None = 900):
+        super().__init__(timeout=timeout)
+        self.add_item(ModuleToggleSelect(bot, guild_id))
 
 
 class Admin(commands.Cog):
@@ -259,16 +316,8 @@ class Admin(commands.Cog):
         self.modules_path = Path(__file__).parent.parent / "modules.json"
 
     def _load_modules(self) -> dict[str, Any]:
-        """
-        Lee modules.json y devuelve el dict de módulos.
-        Retorna {} si el archivo no existe (primera ejecución sin modules.json).
-        El archivo debe tener la estructura: {"modules": {"nombre": {"enabled": true, ...}}}
-        """
-        try:
-            with open(self.modules_path, encoding="utf-8") as modules_file:
-                return json.load(modules_file).get("modules", {})
-        except FileNotFoundError:
-            return {}
+        """Delegación al helper libre load_modules() (ver arriba) para no duplicar la lectura."""
+        return load_modules()
 
     def _write_modules(self, modules: dict[str, Any]) -> None:
         """Sobreescribe modules.json con el estado actualizado. Siempre persiste todo el dict."""
@@ -816,7 +865,7 @@ class Admin(commands.Cog):
         /config module — abre un menú desplegable para activar/desactivar módulos
         de este servidor, en vez de pedir el nombre por texto (evita errores de tipeo).
         """
-        view = ModuleToggleView(self, interaction.guild.id)
+        view = ModuleToggleView(self.bot, interaction.guild.id, timeout=180)
         if not view.children[0].options:
             await interaction.response.send_message(
                 "No hay módulos habilitados globalmente en `modules.json` para alternar.",

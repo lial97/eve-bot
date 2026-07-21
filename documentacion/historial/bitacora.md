@@ -7,6 +7,123 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-21 (bis) — Fix `@@everyone` en menciones de rol + asistente de módulos al invitar
+
+### Motivo
+
+Dos pedidos seguidos del usuario en la misma sesión:
+
+1. Reportó que `/config role` → "Rol alertas sociales" → `@everyone` mostraba
+   `Rol actualizado: Rol alertas sociales → @@everyone` (doble `@`) en vez de
+   `@everyone`.
+2. Quiere que cada servidor pueda elegir qué módulos dejar activos al invitar
+   al bot (hoy todos vienen encendidos por defecto), con un constructor/menú
+   en vez de tener que escribir el nombre del módulo.
+
+### 1. Bug — `@@everyone` al mencionar el rol por defecto del servidor
+
+**Causa:** `discord.Role.mention` (en la versión de discord.py instalada,
+`role.py:408-410`) devuelve `<@&{id}>` para **cualquier** rol, sin
+distinguir el rol `@everyone`. La API de Discord guarda el `name` de ese rol
+literalmente como el string `"@everyone"` (a diferencia de cualquier rol
+normal). El cliente de Discord renderiza una mención de rol como
+`"@" + role.name`; para el rol por defecto eso da `"@" + "@everyone"` =
+`@@everyone`. No es un bug de nuestro código en sí — es una particularidad
+de cómo Discord representa ese rol específico — pero cualquier código que
+haga `role.mention` o `<@&{id}>` a mano lo hereda si el admin llega a
+configurar `@everyone` en un slot de rol.
+
+**Fix:** nuevo helper en `utils/helpers.py`:
+
+```python
+def safe_role_mention(guild_id: int, role_id: int) -> str:
+    if role_id == guild_id:
+        return "@everyone"
+    return f"<@&{role_id}>"
+```
+
+(el id del rol `@everyone` siempre es igual al id del guild). Aplicado en
+todo lugar donde se renderiza un rol configurable que podría terminar siendo
+`@everyone`:
+
+| Archivo | Dónde |
+|---------|-------|
+| `cogs/admin.py` | `/config show` (`fmt_role`), `/config role` (confirmación + log) |
+| `cogs/social.py` | `/social status`, y el mensaje real de alerta en `_announce_if_new` (el más importante: si el rol social queda en `@everyone`, cada alerta publicada salía doblada) |
+| `cogs/autorole.py` | `/autorole view` |
+| `services/autorole_service.py` | Confirmación de `/autorole set` y log al asignar el rol a un miembro nuevo |
+
+`autorole_service.py` ya rechazaba `@everyone` explícitamente en
+`set_auto_role()` (`role.is_default()`), así que ahí el cambio es solo
+blindaje por consistencia, no corrige un bug activo.
+
+### 2. Asistente de módulos al invitar (sin backend nuevo)
+
+**Objetivo del usuario:** un "constructor" donde, al invitar el bot, se
+elija qué módulos activar en vez de que todos vengan encendidos sin más.
+
+**Decisión de arquitectura (con el usuario, vía pregunta directa):** existían
+dos caminos —
+
+- **A) Selector en la web + callback OAuth2 (`state` + `redirect_uri`)** —
+  técnicamente lo que se pidió literalmente, pero exige levantar un endpoint
+  HTTP público (dominio + HTTPS) para recibir el redirect de Discord, ya que
+  hoy la landing (`documentacion/landing/plantilla.html`) es HTML estático
+  puro sin backend.
+- **B) Menú nativo en Discord al entrar** — cero infraestructura nueva:
+  reutilizar el mismo `discord.ui.Select` de `/config module` como mensaje
+  de bienvenida al unirse.
+
+Se eligió **B**.
+
+**Cambios:**
+
+| Pieza | Detalle |
+|-------|---------|
+| `cogs/admin.py` → `load_modules()` | Función libre (antes método `Admin._load_modules`) para leer `modules.json` sin depender de una instancia del cog. `Admin._load_modules` ahora delega en ella. |
+| `cogs/admin.py` → `ModuleToggleSelect` / `ModuleToggleView` | Ya no toman un `admin_cog`, toman `bot` + `guild_id` directamente. Todo se resuelve contra `self.guild_id` (nunca `interaction.guild`), porque el menú ahora puede llegar **por DM**, donde no hay guild en la interacción. `ModuleToggleView` acepta `timeout` (900s por defecto para el asistente; `/config module` sigue pasando 180s). |
+| `cogs/admin.py` → `ModuleToggleSelect._can_manage()` | Nuevo: verifica `administrator` contra el guild real (`guild.get_member`/`fetch_member`), no contra `interaction.user.guild_permissions` — necesario porque, a diferencia de `/config module` (ya protegido por el check del slash command), este mismo Select también puede llegar como mensaje normal a un canal (fallback sin DM), sin esa protección automática. |
+| `main.py` → `_find_inviter()` | Busca en el audit log (`discord.AuditLogAction.bot_add`) quién invitó al bot, para poder mandarle el asistente por DM. Requiere `view_audit_log`; sin permiso o sin entrada, devuelve `None`. |
+| `main.py` → `send_module_setup_wizard()` | Manda el `ModuleToggleView` (todos los módulos ✅ por defecto) por DM a quien invitó si se identifica; si falla (DMs cerrados, sin audit log) cae al `system_channel` del guild o al primer canal de texto donde el bot pueda escribir. |
+| `main.py` → `on_guild_join` | Ahora llama a `send_module_setup_wizard(guild)` después de `sync_guild_commands`. |
+
+**Por qué no se implementó la opción A:** requeriría dominio propio con
+HTTPS para el `redirect_uri` de Discord y un servicio adicional (aunque
+podría vivir embebido en el propio proceso del bot vía `aiohttp`). Queda
+documentado como posible mejora futura si el proyecto llega a tener
+infraestructura web propia.
+
+### Archivos tocados
+
+| Archivo | Cambio |
+|---------|--------|
+| `utils/helpers.py` | `safe_role_mention()` |
+| `cogs/admin.py` | `safe_role_mention` en `/config show`/`/config role`; `load_modules()` libre; `ModuleToggleSelect`/`ModuleToggleView` desacoplados de `Admin`; `_can_manage()` |
+| `cogs/social.py` | `safe_role_mention` en `/social status` y `_announce_if_new` |
+| `cogs/autorole.py` | `safe_role_mention` en `/autorole view` |
+| `services/autorole_service.py` | `safe_role_mention` en confirmaciones y log de asignación |
+| `main.py` | `_find_inviter()`, `send_module_setup_wizard()`, `on_guild_join` actualizado |
+| `documentacion/historial/bitacora.md` | Esta entrada |
+
+### Verificación
+
+1. `python -m py_compile` sobre todos los `.py` tocados → sin errores.
+2. `python -c "import main"` con el venv del proyecto → import limpio, sin
+   ciclos (confirma que `cogs.admin.ModuleToggleView` es importable desde
+   `main.py` sin cargar el cog `Admin` como extensión).
+3. **Pendiente (recomendado antes de deploy):** probar en un servidor de
+   prueba real — `/config role` apuntando a `@everyone` debe mostrar
+   `@everyone` (una sola vez); invitar el bot a un guild nuevo debe generar
+   el DM (o el mensaje en canal si el DM falla) con el menú de módulos, y
+   alternar módulos desde ahí debe rechazar a quien no sea admin del guild.
+
+### Estado
+
+Implementado en rama `server-oracle` (working tree), pendiente de
+commit/deploy.
+
+---
+
 ## 2026-07-21 — UX de `/config`: filtrado por módulo activo, menú de módulos, `/timestamp` efímero
 
 ### Motivo
@@ -1536,5 +1653,5 @@ Uso normal:
 
 ---
 
-*Última actualización: 21 de julio de 2026 — UX de `/config` (filtrado por módulo, menú de módulos, `/timestamp` efímero).*
+*Última actualización: 21 de julio de 2026 — fix `@@everyone` en menciones de rol + asistente de módulos al invitar.*
 

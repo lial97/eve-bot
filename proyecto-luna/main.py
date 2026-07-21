@@ -16,6 +16,9 @@ from config import DISCORD_TOKEN, MODULE_EXTENSIONS
 # database.py inicializa las tablas de SQLite al arrancar
 from database import init_db
 from utils.command_sync import clear_global_commands, sync_guild_commands
+# Reutiliza el mismo menú de módulos que /config module (cogs/admin.py) para
+# el asistente de bienvenida — ver send_module_setup_wizard() más abajo.
+from cogs.admin import ModuleToggleView
 
 # Logs a nivel INFO: registra eventos importantes sin saturar la consola
 logging.basicConfig(level=logging.INFO)
@@ -77,10 +80,75 @@ async def on_ready():
     logging.info("Comandos filtrados por módulo sincronizados en %d servidores.", len(bot.guilds))
 
 
+async def _find_inviter(guild: discord.Guild) -> discord.User | None:
+    """
+    Busca en el audit log quién invitó al bot (evento `bot_add`), para poder
+    mandarle el asistente de módulos por DM en vez de publicarlo en un canal
+    del servidor. Requiere permiso `view_audit_log`; si no está o no hay
+    entrada, devuelve None y el llamador usa el canal como respaldo.
+    """
+    me = guild.me
+    if me is None or not me.guild_permissions.view_audit_log:
+        return None
+    try:
+        async for entry in guild.audit_logs(action=discord.AuditLogAction.bot_add, limit=10):
+            if entry.target is not None and entry.target.id == bot.user.id:
+                return entry.user
+    except discord.HTTPException:
+        pass
+    return None
+
+
+async def send_module_setup_wizard(guild: discord.Guild) -> None:
+    """
+    Ofrece el menú para elegir qué módulos dejar activos apenas el bot entra a
+    un servidor nuevo. Por defecto todos vienen encendidos (is_module_enabled
+    devuelve True si no hay fila en GuildModule); este mensaje deja al admin
+    apagar los que no quiera sin tener que saber de antemano el comando
+    /config module ni escribir nombres de módulo a mano.
+
+    Se manda por DM a quien invitó al bot si se puede identificar vía audit
+    log; si no (sin permiso de audit log, DMs cerrados, etc.), se publica en
+    el canal de sistema del servidor o, en su defecto, el primer canal de
+    texto donde el bot pueda escribir.
+    """
+    view = ModuleToggleView(bot, guild.id)
+    if not view.children[0].options:
+        return  # no hay módulos habilitados globalmente en modules.json
+
+    intro = (
+        f"¡Gracias por invitarme a **{guild.name}**! 👋\n"
+        "Por defecto todos mis módulos vienen activados. Usa el menú de abajo "
+        "para desactivar los que no necesites — puedes cambiarlo cuando "
+        "quieras con `/config module`."
+    )
+
+    inviter = await _find_inviter(guild)
+    if inviter is not None:
+        try:
+            await inviter.send(intro, view=view)
+            return
+        except discord.Forbidden:
+            pass  # DMs cerrados: cae al respaldo de canal
+
+    target_channel = guild.system_channel
+    if target_channel is None or not target_channel.permissions_for(guild.me).send_messages:
+        target_channel = next(
+            (c for c in guild.text_channels if c.permissions_for(guild.me).send_messages),
+            None,
+        )
+    if target_channel is not None:
+        try:
+            await target_channel.send(intro, view=view)
+        except discord.HTTPException:
+            logging.warning("No se pudo publicar el asistente de módulos en %s", guild.name)
+
+
 @bot.event
 async def on_guild_join(guild: discord.Guild):
-    """Cuando el bot entra a un servidor nuevo, le registra sus comandos (todos los módulos activos por defecto)."""
+    """Cuando el bot entra a un servidor nuevo, registra sus comandos y ofrece elegir módulos."""
     await sync_guild_commands(bot, guild)
+    await send_module_setup_wizard(guild)
 
 
 async def main():
