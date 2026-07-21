@@ -1,13 +1,26 @@
 import discord
 from discord import app_commands
 from discord.ext import commands
+from database import is_module_enabled
 from services.autorole_service import AutoRoleService
+from utils.checks import check_module_enabled
+from utils.helpers import safe_role_mention
 
 class AutoRole(commands.Cog):
     """Cog para gestionar la asignación automática de roles a nuevos miembros."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_module_enabled(interaction, "autorole")
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member: discord.Member):
+        """Se dispara cuando un nuevo miembro entra al servidor."""
+        if not is_module_enabled(member.guild.id, "autorole"):
+            return
+        await AutoRoleService.assign_role_to_member(member, self.bot)
 
     # Grupo de comandos /autorole
     autorole = app_commands.Group(name="autorole", description="Configuración del sistema de AutoRol")
@@ -28,7 +41,7 @@ class AutoRole(commands.Cog):
         
         if role:
             await interaction.response.send_message(
-                f"ℹ️ El AutoRol configurado actualmente es: {role.mention}",
+                f"ℹ️ El AutoRol configurado actualmente es: {safe_role_mention(interaction.guild.id, role.id)}",
                 ephemeral=True
             )
         else:

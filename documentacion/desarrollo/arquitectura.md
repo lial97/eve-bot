@@ -1,7 +1,7 @@
 # Arquitectura del Proyecto — Luna Bot
 
 > Documento verificado contra el código fuente real (no reescrito desde la versión anterior).
-> Última revisión: Fase 2 de pruebas.
+> Última revisión: julio 2026 (sync por guild, módulo donate).
 
 ## 1. Visión general
 
@@ -21,7 +21,7 @@ eve-bot/
 │   ├── main.py               # Arranque del bot
 │   ├── config.py             # Configuración central desde .env
 │   ├── database.py           # Modelos y persistencia (SQLAlchemy + SQLite)
-│   ├── modules.json          # Activa/desactiva módulos
+│   ├── modules.json          # Activa/desactiva módulos (carga global)
 │   ├── bot.db                # Base de datos SQLite (se genera sola)
 │   ├── .env                  # Variables de entorno (NO subir a git)
 │   ├── cogs/                 # Un archivo/carpeta por módulo
@@ -34,6 +34,7 @@ eve-bot/
 │   │   ├── music.py
 │   │   ├── autorole.py
 │   │   ├── lunaGG.py
+│   │   ├── donate.py
 │   │   └── eve_online/        # Paquete: agrupa todo lo de EVE Online
 │   │       ├── __init__.py
 │   │       ├── zkill.py
@@ -45,13 +46,17 @@ eve-bot/
 │   │   ├── autorole_service.py
 │   │   ├── logging_service.py
 │   │   └── prestige_service.py
-│   ├── repositories/          # Acceso a datos encapsulado
-│   │   └── guild_settings_repository.py
 │   └── utils/                 # Helpers y clientes de APIs externas
+│       ├── command_sync.py    # clear_global_commands + sync por guild
+│       ├── checks.py          # check_module_enabled por servidor
 │       ├── eve_api.py         # ESI (EVE) + R2Z2 (zKillboard)
 │       ├── riot_api.py        # Riot Games API (LoL/TFT)
 │       ├── pubg_api.py        # PUBG API
+│       ├── twitch_api.py      # Twitch Helix
+│       ├── kick_api.py        # Kick Public API
+│       ├── youtube_rss.py     # YouTube vía RSS
 │       └── helpers.py
+├── documentacion/             # Guías (ver documentacion/README.md)
 ├── pyproject.toml / uv.lock   # Dependencias (gestor uv)
 └── requerimientos.txt         # Dependencias (pip tradicional)
 ```
@@ -59,15 +64,29 @@ eve-bot/
 ## 3. Flujo de inicialización (`main.py`)
 
 1. Crea la base de datos SQLite si no existe (`init_db()`).
-2. Lee `modules.json` para saber qué módulos están `enabled: true`.
-3. Por cada módulo activo, carga la extensión usando la ruta definida en
-   `MODULE_EXTENSIONS` (`config.py`).
+2. Lee `modules.json` para saber qué módulos se cargan al arrancar (`enabled: true`).
+3. Por cada módulo activo en ese archivo, carga la extensión usando la ruta
+   definida en `MODULE_EXTENSIONS` (`config.py`).
 4. Conecta el bot a Discord con `DISCORD_TOKEN`.
-5. En `on_ready()`, sincroniza los slash commands globalmente (`bot.tree.sync()`).
+5. En `on_ready()`:
+   - Elimina **todos** los slash commands globales de Discord
+     (`clear_global_commands` en `utils/command_sync.py`), vía API HTTP, sin
+     vaciar el árbol en memoria.
+   - Por cada servidor, registra solo los comandos de los módulos activos en
+     **ese** servidor (`sync_guild_commands`).
+6. En `on_guild_join()`, sincroniza comandos filtrados para el servidor nuevo.
 
-Un módulo **desactivado en `modules.json` nunca llega a registrar sus comandos** —
-por eso `/ayuda` y `/modulos` reflejan automáticamente lo que está activo, sin
-necesidad de filtrar nada a mano.
+### Por qué no se usa sync global
+
+Discord muestra en el autocompletado de `/` la **unión** de comandos globales +
+comandos por servidor. Si quedaban registros globales, los comandos de un módulo
+apagado en un guild seguían apareciendo. Por eso el bot **no registra comandos
+globales**: viven en memoria (para poder copiarlos por guild) y en Discord solo
+existen como comandos por servidor.
+
+Un módulo apagado en `modules.json` **no se carga** y no registra comandos.
+Además, por servidor, `/togglemodulo` / `/config module` filtran qué comandos
+sube cada guild (tabla `guild_modules` + `is_module_enabled`).
 
 ## 4. Módulos y su función
 
@@ -83,6 +102,7 @@ necesidad de filtrar nada a mano.
 | `eve_online` | `Zkill`, `Prices`, `EventsEve`, `FitAdvisor` | Todo lo relacionado con EVE Online, unificado en un solo módulo activable |
 | `autorole` | `AutoRole` | Asigna un rol automáticamente a nuevos miembros |
 | `lunagg` | `LunaGG` | Perfiles de LoL/TFT/PUBG estilo OP.GG (`/lol`, `/tft`, `/pubg`) |
+| `donate` | `Donate` | `/donate` — link de PayPal (`PAYPAL_DONATE_URL`) |
 
 ### Por qué `eve_online` agrupa 4 cogs
 
@@ -167,7 +187,8 @@ Motor: SQLite vía SQLAlchemy, archivo único `bot.db` en `proyecto-luna/`.
 
 **Nota de producción:** `bot.db` es un único archivo local. No hay respaldo
 automático — si la máquina donde corre el bot se pierde, se pierde también toda
-la configuración, warnings, prestigio y watchlists. Ver la Guía de Instalación
+la configuración, warnings, prestigio y watchlists. Ver
+[`guia-instalacion.md`](guia-instalacion.md)
 para recomendaciones de respaldo.
 
 ## 10. AutoMod — cómo puntúa mensajes
@@ -231,19 +252,23 @@ Tareas periódicas activas:
 ## 14. Consideraciones de despliegue
 
 - Ejecutar siempre desde la raíz del repositorio (`eve-bot/`), no desde dentro de
-  `proyecto-luna/`.
+  `proyecto-luna/` (salvo que el servicio systemd use `WorkingDirectory` apuntando
+  a `proyecto-luna/` y ejecute `main.py` directamente — ver guía de mantenimiento).
 - Nunca subir `.env` ni `bot.db` a un repositorio público.
-- Si se modifica `modules.json`, reiniciar el bot (los cambios de activación no
-  aplican en caliente salvo que se use `/recargar`).
-- Si se agrega un módulo nuevo, registrarlo en `MODULE_EXTENSIONS` (`config.py`) y
-  en `modules.json`.
+- Si se modifica `modules.json`, reiniciar el bot (controla qué cogs se cargan al
+  arrancar). Activar/desactivar por servidor se hace con `/togglemodulo` o
+  `/config module` y dispara sync por guild en caliente.
+- Si se agrega un módulo nuevo, registrarlo en `MODULE_EXTENSIONS` (`config.py`),
+  en `modules.json`, y en `MODULE_COG_NAMES` (`utils/command_sync.py`).
+- En producción con música (YouTube en IP de datacenter), hace falta `cookies.txt`
+  y `deno` — ver [`../operaciones/guia-mantenimiento-bot.md`](../operaciones/guia-mantenimiento-bot.md).
 
 ## 15. Flujo de datos típico
 
 1. El bot recibe un evento (mensaje, comando slash, nuevo miembro).
 2. El cog correspondiente procesa el evento.
-3. Si necesita datos persistentes, consulta `database.py` o un repositorio en
-   `repositories/`.
+3. Si necesita datos persistentes, consulta `database.py`
+   (`get_or_create_guild_config` / `update_guild_config` y helpers de cada tabla).
 4. Si necesita datos externos, consulta un helper en `utils/` (ESI, R2Z2, Riot,
-   PUBG).
+   PUBG, Twitch, Kick, YouTube RSS).
 5. Responde en Discord y/o actualiza la base de datos.

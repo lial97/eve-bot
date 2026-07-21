@@ -30,21 +30,24 @@ Solo administradores del servidor.
 | `/modulos` | Lista todos los módulos del bot, su estado (activo/inactivo) y qué hace cada uno. |
 | `/togglemodulo <módulo>` | Activa/desactiva un módulo en `modules.json` (con autocompletado). Requiere reiniciar o `/recargar` para aplicar. |
 | `/recargar <módulo>` | Recarga un módulo sin reiniciar el bot completo (con autocompletado). |
-| `/sync [guild_id]` | Sincroniza los slash commands. Sin argumento: global. Con `guild_id`: copia local instantánea (solo para pruebas). |
-| `/limpiarsync [guild_id]` | Arregla comandos duplicados en el selector `/` de un servidor. |
+| `/sync [guild_id]` | Re-sincroniza slash commands **por servidor**. Sin argumento: borra comandos globales en Discord y re-sincroniza **todos** los servidores (emergencia). Con `guild_id` (`current` o un ID): solo ese servidor. |
+| `/limpiarsync [guild_id]` | Re-sincroniza el servidor actual (o el indicado). Útil si ves comandos fantasma o duplicados. |
 | `/estado` | Muestra el servidor actual y los módulos activos. |
 | `/ayuda [comando]` | Ayuda general o de un comando específico. |
 
 ## 3. Bienvenida (`/welcome`)
 
+El módulo se activa/desactiva con `/togglemodulo welcome`.
+Si el módulo está activo **y** hay un canal configurado, se envían mensajes
+automáticamente. No hay `/welcome enable` ni `/welcome disable`.
+
 | Comando | Qué hace |
 |---|---|
-| `/welcome enable` / `disable` | Activa/desactiva el mensaje de bienvenida automático. |
-| `/welcome set_channel <canal>` | Define el canal donde se publica la bienvenida. |
+| `/welcome set_channel <canal>` | Define el canal (con canal + módulo activo = bienvenidas activas). |
 | `/welcome set_message <mensaje>` | Personaliza el texto del mensaje. |
 | `/welcome preview` | Muestra cómo se vería el mensaje sin publicarlo de verdad. |
 | `/welcome status` | Muestra la configuración actual. |
-| `/welcome reset` | Restaura el mensaje predeterminado. |
+| `/welcome reset` | Limpia canal y mensaje (deja de enviar hasta volver a configurar canal). |
 
 ## 4. Moderación
 
@@ -80,6 +83,9 @@ instante — no hace falta esperar a la próxima revisión.
 
 ## 6. Prestigio
 
+El módulo se activa/desactiva con `/togglemodulo prestige`.
+No hay `/prestige enable` ni `/prestige disable`.
+
 | Comando | Qué hace |
 |---|---|
 | `/prestigio [miembro]` | Muestra los puntos de prestigio de alguien (o los tuyos si no especificas). |
@@ -87,6 +93,7 @@ instante — no hace falta esperar a la próxima revisión.
 | `/prestigioup <miembro> <puntos> [razón]` | Otorga prestigio manualmente (admin). |
 | `/prestigiodown <miembro> [razón]` | Penaliza a un usuario (admin). |
 | `/prestigioreset <miembro>` | Reinicia el prestigio de alguien a 0 (admin). |
+| `/prestige status` | Confirma que el módulo está activo en este servidor (admin). |
 
 ## 7. Utilidades
 
@@ -145,12 +152,14 @@ Automático — no requiere comando. El bot publica noticias nuevas de EVE Onlin
 
 ## 10. LunaGG — perfiles de otros juegos
 
+El módulo se activa/desactiva con `/togglemodulo lunagg` (o `/config module lunagg`).
+No existe `/lunagg enable` / `disable`.
+
 | Comando | Qué hace |
 |---|---|
 | `/lol <usuario> [región]` | Perfil de League of Legends. `usuario` en formato `Nombre#TAG`. |
 | `/tft <usuario> [región]` | Perfil de Teamfight Tactics, mismo formato de usuario. |
 | `/pubg <usuario> [región]` | Perfil de PUBG (nombre exacto de jugador). |
-| `/lunagg enable` / `disable` | Activa/desactiva el módulo (admin). |
 
 **Nota:** requiere `RIOT_API_KEY` y `PUBG_API_KEY` configuradas para funcionar.
 
@@ -160,13 +169,22 @@ Automático — no requiere comando. El bot publica noticias nuevas de EVE Onlin
 |---|---|
 | `/autorole set <@rol>` | Define el rol que se asigna automáticamente a nuevos miembros. |
 | `/autorole view` | Muestra el rol configurado actualmente. |
-| `/autorole disable` | Desactiva la asignación automática. |
+| `/autorole disable` | Quita el rol configurado (no apaga el módulo; para eso usa `/togglemodulo autorole`). |
 
-## 12. Preguntas frecuentes
+## 12. Donaciones
+
+| Comando | Qué hace |
+|---|---|
+| `/donate` | Muestra el link de PayPal para apoyar el bot (mensaje efímero, solo lo ves tú). |
+
+El enlace se configura con `PAYPAL_DONATE_URL` en el `.env`. El módulo se activa o
+desactiva con `/togglemodulo donate`.
+
+## 13. Preguntas frecuentes
 
 **¿Por qué no veo un comando que sé que existe?**
-El módulo al que pertenece probablemente está desactivado. Un administrador puede
-revisar con `/modulos` y activarlo con `/togglemodulo`.
+El módulo al que pertenece probablemente está desactivado en este servidor. Un
+administrador puede revisar con `/modulos` y activarlo con `/togglemodulo`.
 
 **¿Por qué `/precio` no encuentra mi item?**
 La búsqueda necesita el nombre exacto del item tal como aparece en el juego (el
@@ -174,7 +192,9 @@ bot prueba automáticamente con la primera letra en mayúscula, pero no hace
 búsqueda parcial/difusa).
 
 **Veo el mismo comando dos veces en el selector `/`.**
-Pídele a un administrador que ejecute `/limpiarsync` en el servidor.
+Pídele a un administrador que ejecute `/limpiarsync` (o `/sync guild_id:current`)
+en el servidor. Si el problema es generalizado, `/sync` sin parámetros (borra
+globales + re-sync de todos los servidores).
 
 **Escribí al bot por privado (DM), ¿pasa algo?**
 No — el bot ignora completamente los mensajes directos, no hay ningún comando ni

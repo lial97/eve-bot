@@ -1,7 +1,7 @@
 # Pruebas Bot — Fase 2
 
 Checklist de pruebas que faltan antes de publicar el bot. La Fase 1 (¿responde
-cada comando?) ya se hizo — ver `vitacora-de-versiones.md`. Esta fase prueba que
+cada comando?) ya se hizo — ver `../historial/bitacora-de-versiones.md`. Esta fase prueba que
 el bot **aguante producción real**: varios servidores, APIs caídas, permisos mal
 configurados, y que los datos sobrevivan a un reinicio o una caída del servidor.
 
@@ -11,20 +11,20 @@ debajo de la prueba antes de pasar a la siguiente.
 - - -
 ## 1\. Multi-servidor (concurrencia entre guilds)
 
-El bot está diseñado para que cada servidor tenga su propia configuración (
+El bot está diseñado para que cada servidor tenga su propia configuración ( 
 `guild_id` en cada tabla), pero nunca se ha probado con más de un servidor real
 a la vez.
 
-- [ ] Invita el bot a un **segundo servidor** de prueba (aparte del principal).
-- [ ] Configura canales/roles distintos en cada uno con `/config channel` y `/config
+- [x] Invita el bot a un **segundo servidor** de prueba (aparte del principal).
+- [x] Configura canales/roles distintos en cada uno con `/config channel` y `/config
   role`.
 - [ ] Configura una watchlist de zKill **distinta** en cada servidor (`/zkill
   corporacion`).
 - [ ] Provoca un warning (`/warn`) en el servidor A y confirma que **no aparece** en
   el servidor B.
-- [ ] Activa `eve_online` en el servidor A y desactívalo en el B (`/togglemodulo` o `
+- [x] Activa `eve_online` en el servidor A y desactívalo en el B (`/togglemodulo` o `
   /config module`) — confirma que `/config show` refleja cada uno por separado.
-- [ ] Reproduce música en ambos servidores **al mismo tiempo** (`/play` en A y B) —
+- [x] Reproduce música en ambos servidores **al mismo tiempo** (`/play` en A y B) —
   confirma que las colas no se mezclan.
 - [ ] Provoca una baja que haga match en la watchlist de ambos servidores a la vez
   — confirma que cada uno recibe su propia notificación, sin duplicarse ni
@@ -36,10 +36,10 @@ Simula caídas apagando temporalmente tu conexión, usando una API key inválida
 propósito, o (si tienes forma) bloqueando el dominio en tu firewall/hosts por
 un minuto.
 
-- [ ] `/precio \<item>` con ESI inalcanzable → ¿responde con un mensaje de error
+- [ ] `/precio \\\<item>` con ESI inalcanzable → ¿responde con un mensaje de error
   claro, o la interacción se queda "pensando" hasta fallar sola (los 3 segundos
   de Discord)?
-- [ ] `/lol` con `RIOT_API_KEY` vencida (las de desarrollo duran 24h) → ¿el mensaje
+- [x] `/lol` con `RIOT_API_KEY` vencida (las de desarrollo duran 24h) → ¿el mensaje
   de error explica qué pasó, o es un error genérico?
 - [ ] `/pubg` con `PUBG_API_KEY` inválida → mismo chequeo.
 - [ ] `/fit` sin `ANTHROPIC_API_KEY` configurada → ¿falla con un mensaje claro al
@@ -53,18 +53,18 @@ explique qué pasó (no una interacción que se queda cargando y falla sola), y 
 los logs del bot, suficiente detalle para saber qué falló sin tener que
 reproducir el error de nuevo.
 
-## 3\. Permisos y jerarquía de roles
+## 3. Permisos y jerarquía de roles
 
-- [ ] Con una cuenta que **no** es administrador, intenta `/ban`, `/kick`, `/timeout`
+- [x] Con una cuenta que **no** es administrador, intenta `/ban`, `/kick`, `/timeout`
   → debe rechazar con mensaje de permisos, no ejecutar nada.
-- [ ] Como admin, intenta banear a **otro administrador** → decide qué comportamiento
+- [x] Como admin, intenta banear a **otro administrador** → decide qué comportamiento
   quieres (¿debería bloquearse? ¿permitirse con confirmación?) y confirma que
   el bot hace lo que decidiste, no algo distinto sin querer.
-- [ ] Intenta aplicar `/timeout` a alguien con un rol **más alto** que el tuyo → debe
+- [x] Intenta aplicar `/timeout` a alguien con un rol **más alto** que el tuyo → debe
   rechazar (ya tiene el chequeo, confirmar que funciona).
 - [ ] Baja el rol del bot por debajo del rol de un miembro y trata de moderarlo →
   el bot debe avisar que no tiene permisos suficientes, no fallar en silencio.
-- [ ] Verifica que `/sync` y `/limpiarsync` sigan bloqueados para no-administradores.
+- [x] Verifica que `/sync` y `/limpiarsync` sigan bloqueados para no-administradores.
 
 ## 4\. Persistencia y respaldo de datos
 
@@ -76,7 +76,7 @@ reproducir el error de nuevo.
   debe crear una base nueva vacía sin crashear (comportamiento esperado, pero
   confírmalo).
 - [ ] Define una estrategia real de respaldo antes de publicar (ver sección de la
-  guía de publicación) — por ejemplo, un cron simple que copie `bot.db` a otro
+  guía de publicación: [`../operaciones/guia-publicacion.md`](../operaciones/guia-publicacion.md)) — por ejemplo, un cron simple que copie `bot.db` a otro
   disco/carpeta cada noche.
 - [ ] Prueba restaurar desde una copia de respaldo y confirma que el bot arranca
   normal con esos datos.
@@ -138,7 +138,7 @@ Ahora mismo los logs solo se ven en la terminal donde corre el bot.
 ## 10\. Prueba de arranque limpio (instalación desde cero)
 
 Simula ser alguien nuevo instalando el bot por primera vez, siguiendo
-exactamente `guia-instalacion.md` sin usar ningún atajo que ya sepas de memoria.
+exactamente `../desarrollo/guia-instalacion.md` sin usar ningún atajo que ya sepas de memoria.
 
 - [ ] Clona/descomprime el proyecto en una carpeta nueva.
 - [ ] Sigue la guía paso a paso, sin saltarte nada.
@@ -151,9 +151,9 @@ exactamente `guia-instalacion.md` sin usar ningún atajo que ya sepas de memoria
 Esto no son bugs, son decisiones o trabajo pendiente:
 
 - `/fit`: descartado por ahora según tu propia nota ("no se integrará").
-- `/lol`** / `/tft`**: funcionan con key de desarrollo de Riot (dura 24h). Hay que
-  solicitar una **Production Key** en developer.riotgames.com para no tener que
-  regenerarla a mano cada día — proceso de aprobación de Riot, puede tardar.
+- `/lol`\** / `/tft`\**: funcionan con key de desarrollo de Riot (dura 24h). Hay
+  que solicitar una **Production Key** en developer.riotgames.com para no tener
+  que regenerarla a mano cada día — proceso de aprobación de Riot, puede tardar.
 - **Respaldo de `bot.db`**: no hay ninguno automatizado todavía — definir uno
   antes de publicar (punto 4 de este checklist).
 - **Monitoreo**: no hay forma de enterarte si el bot se cae sin estar mirando la

@@ -2,6 +2,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from utils.checks import check_module_enabled
 from config import EVE_REGION_JITA
 from utils.eve_api import fetch_market_orders, search_item_type
 from utils.helpers import format_isk
@@ -19,6 +20,9 @@ class Prices(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_module_enabled(interaction, "eve_online")
 
     async def find_item_type(self, query: str) -> dict | None:
         """

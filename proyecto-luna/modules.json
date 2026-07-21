@@ -29,7 +29,7 @@
       "category": "entretenimiento"
     },
     "eve_online": {
-      "enabled": true,
+      "enabled": false,
       "category": "eve_online"
     },
     "autorole": {
@@ -43,6 +43,10 @@
     "donate": {
       "enabled": true,
       "category": "utilidades"
+    },
+    "social": {
+      "enabled": true,
+      "category": "entretenimiento"
     }
   }
 }

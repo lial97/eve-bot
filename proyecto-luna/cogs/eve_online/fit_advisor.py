@@ -2,6 +2,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from utils.checks import check_module_enabled
 from config import ANTHROPIC_API_KEY
 
 # Importación condicional: si el paquete 'anthropic' no está instalado,
@@ -29,6 +30,9 @@ class FitAdvisor(commands.Cog):
         self.client = None
         if ANTHROPIC_API_KEY and Anthropic is not None:
             self.client = Anthropic(api_key=ANTHROPIC_API_KEY)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_module_enabled(interaction, "eve_online")
 
     def _build_prompt(self, ship_type: str, activity: str) -> str:
         """

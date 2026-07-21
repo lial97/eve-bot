@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Luna Bot — Hijos de la Luna</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* ============================================================
+     CONFIGURA AQUÍ TUS ENLACES REALES ANTES DE PUBLICAR
+     (ver bloque JS "CONFIG" al final del archivo)
+     ============================================================ */
+
+  :root {
+    --bg: #0a0a12;
+    --bg-elevated: #12121e;
+    --surface: #171826;
+    --surface-border: #262840;
+    --text: #eeecf6;
+    --text-muted: #9490ac;
+    --accent: #8b7ff0;
+    --accent-soft: #8b7ff02a;
+    --accent-2: #5fe0d6;
+    --danger: #e8735c;
+    --display: 'Space Grotesk', sans-serif;
+    --body: 'Inter', sans-serif;
+    --mono: 'JetBrains Mono', monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--body);
+    line-height: 1.6;
+    overflow-x: hidden;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+  }
+
+  a { color: inherit; }
+
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+  /* ---------- Fondo estrellado ---------- */
+  #stars {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: radial-gradient(ellipse at 20% 10%, #1a1530 0%, transparent 55%),
+                radial-gradient(ellipse at 85% 30%, #0f2530 0%, transparent 50%),
+                var(--bg);
+  }
+  .star {
+    position: absolute;
+    background: #fff;
+    border-radius: 50%;
+    opacity: .5;
+    animation: twinkle 4s ease-in-out infinite;
+  }
+  @keyframes twinkle {
+    0%, 100% { opacity: .15; }
+    50% { opacity: .85; }
+  }
+
+  /* ---------- Nav ---------- */
+  nav {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    backdrop-filter: blur(14px);
+    background: #0a0a12cc;
+    border-bottom: 1px solid var(--surface-border);
+  }
+  nav .wrap {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 68px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 1.05rem;
+    letter-spacing: .02em;
+    text-decoration: none;
+  }
+  .brand svg { width: 26px; height: 26px; }
+  nav ul {
+    list-style: none;
+    display: flex;
+    gap: 32px;
+    font-size: .92rem;
+    color: var(--text-muted);
+  }
+  nav ul a { text-decoration: none; transition: color .2s; }
+  nav ul a:hover { color: var(--text); }
+  .nav-cta {
+    padding: 9px 18px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: #0a0a12;
+    font-weight: 600;
+    font-size: .88rem;
+    text-decoration: none;
+    transition: transform .15s, box-shadow .15s;
+  }
+  .nav-cta:hover { transform: translateY(-1px); box-shadow: 0 6px 20px var(--accent-soft); }
+  .nav-links { display: flex; align-items: center; gap: 32px; }
+  @media (max-width: 720px) {
+    nav ul { display: none; }
+  }
+
+  /* ---------- Hero ---------- */
+  .hero {
+    padding: 96px 0 80px;
+    display: grid;
+    grid-template-columns: 1.1fr 0.9fr;
+    gap: 48px;
+    align-items: center;
+  }
+  @media (max-width: 860px) {
+    .hero { grid-template-columns: 1fr; padding: 56px 0 48px; text-align: center; }
+    .hero-orbit { margin: 0 auto; }
+    .hero-ctas { justify-content: center; }
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--mono);
+    font-size: .78rem;
+    color: var(--accent-2);
+    background: #5fe0d61a;
+    border: 1px solid #5fe0d640;
+    padding: 6px 12px;
+    border-radius: 100px;
+    margin-bottom: 22px;
+  }
+  .eyebrow .dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--accent-2);
+    animation: pulse-dot 2s ease-in-out infinite;
+  }
+  @keyframes pulse-dot { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
+
+  h1 {
+    font-family: var(--display);
+    font-size: clamp(2.4rem, 5vw, 3.6rem);
+    line-height: 1.05;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    margin-bottom: 20px;
+  }
+  h1 .accent { color: var(--accent); }
+
+  .hero p.lead {
+    font-size: 1.08rem;
+    color: var(--text-muted);
+    max-width: 46ch;
+    margin-bottom: 34px;
+  }
+  @media (max-width: 860px) { .hero p.lead { margin-left: auto; margin-right: auto; } }
+
+  .hero-ctas { display: flex; gap: 14px; flex-wrap: wrap; }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 24px;
+    border-radius: 10px;
+    font-weight: 600;
+    font-size: .95rem;
+    text-decoration: none;
+    transition: transform .15s, box-shadow .15s, background .15s;
+    border: 1px solid transparent;
+  }
+  .btn-primary {
+    background: var(--accent);
+    color: #0a0a12;
+  }
+  .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 10px 30px var(--accent-soft); }
+  .btn-ghost {
+    background: transparent;
+    color: var(--text);
+    border-color: var(--surface-border);
+  }
+  .btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* ---------- Orbit signature ---------- */
+  .hero-orbit {
+    position: relative;
+    width: 320px;
+    height: 320px;
+  }
+  .moon {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 150px;
+    height: 150px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #2a2645, #100f1d 70%);
+    box-shadow: -20px 0 40px -10px #8b7ff055 inset, 0 0 60px #8b7ff030;
+  }
+  .moon::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: #0a0a12;
+    transform: translateX(-38%) scale(0.92);
+  }
+  .ring {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    border: 1px solid #ffffff14;
+    border-radius: 50%;
+    animation: spin linear infinite;
+  }
+  .ring--1 { width: 220px; height: 220px; animation-duration: 18s; }
+  .ring--2 { width: 280px; height: 280px; animation-duration: 30s; border-color: #5fe0d61f; }
+  .ring--3 { width: 320px; height: 320px; animation-duration: 44s; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .sat {
+    position: absolute;
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--accent-2);
+    box-shadow: 0 0 12px 2px #5fe0d6aa;
+    top: -4px; left: 50%;
+    margin-left: -4px;
+  }
+
+  /* ---------- Stats bar ---------- */
+  .stats {
+    border-top: 1px solid var(--surface-border);
+    border-bottom: 1px solid var(--surface-border);
+    padding: 28px 0;
+  }
+  .stats .wrap {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 24px;
+  }
+  .stat { text-align: center; flex: 1; min-width: 120px; }
+  .stat b {
+    display: block;
+    font-family: var(--display);
+    font-size: 1.9rem;
+    color: var(--accent);
+  }
+  .stat span { font-size: .82rem; color: var(--text-muted); }
+
+  /* ---------- Sections ---------- */
+  section { padding: 88px 0; }
+  .section-head { max-width: 620px; margin-bottom: 48px; }
+  .section-head .eyebrow { margin-bottom: 14px; }
+  h2 {
+    font-family: var(--display);
+    font-size: clamp(1.7rem, 3vw, 2.3rem);
+    font-weight: 600;
+    margin-bottom: 12px;
+  }
+  .section-head p { color: var(--text-muted); }
+
+  /* ---------- Módulos grid ---------- */
+  .modules {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 16px;
+  }
+  .module-card {
+    background: var(--surface);
+    border: 1px solid var(--surface-border);
+    border-radius: 14px;
+    padding: 22px;
+    transition: border-color .2s, transform .2s;
+  }
+  .module-card:hover { border-color: var(--accent); transform: translateY(-3px); }
+  .module-card .icon {
+    width: 34px; height: 34px;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--accent-soft);
+    border-radius: 9px;
+    margin-bottom: 14px;
+    color: var(--accent);
+  }
+  .module-card h3 {
+    font-family: var(--display);
+    font-size: 1.02rem;
+    margin-bottom: 6px;
+    font-weight: 600;
+  }
+  .module-card p { font-size: .87rem; color: var(--text-muted); }
+
+  /* ---------- Comandos accordion ---------- */
+  .cmd-groups { display: flex; flex-direction: column; gap: 10px; }
+  details.cmd-group {
+    background: var(--surface);
+    border: 1px solid var(--surface-border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  details.cmd-group summary {
+    cursor: pointer;
+    padding: 18px 22px;
+    font-family: var(--display);
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    list-style: none;
+  }
+  details.cmd-group summary::-webkit-details-marker { display: none; }
+  details.cmd-group summary .chevron { transition: transform .2s; color: var(--text-muted); }
+  details.cmd-group[open] summary .chevron { transform: rotate(90deg); }
+  .cmd-list { padding: 0 22px 20px; display: flex; flex-direction: column; gap: 10px; }
+  .cmd-row { display: flex; gap: 14px; font-size: .88rem; align-items: baseline; flex-wrap: wrap; }
+  .cmd-row code {
+    font-family: var(--mono);
+    color: var(--accent-2);
+    background: #5fe0d614;
+    padding: 2px 8px;
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+  .cmd-row span { color: var(--text-muted); }
+
+  /* ---------- Instalación steps ---------- */
+  .steps { display: flex; flex-direction: column; gap: 0; border-left: 1px solid var(--surface-border); margin-left: 14px; }
+  .step { position: relative; padding: 0 0 36px 34px; }
+  .step:last-child { padding-bottom: 0; }
+  .step::before {
+    content: attr(data-n);
+    position: absolute;
+    left: -15px; top: 0;
+    width: 30px; height: 30px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--mono);
+    font-size: .78rem;
+  }
+  .step h4 { font-family: var(--display); font-size: 1rem; margin-bottom: 6px; }
+  .step p { color: var(--text-muted); font-size: .9rem; }
+  .step code {
+    font-family: var(--mono);
+    background: var(--surface);
+    border: 1px solid var(--surface-border);
+    padding: 1px 7px;
+    border-radius: 5px;
+    font-size: .82rem;
+  }
+
+  /* ---------- CTA final ---------- */
+  .cta-final {
+    text-align: center;
+    background: linear-gradient(180deg, var(--bg-elevated), var(--bg));
+    border: 1px solid var(--surface-border);
+    border-radius: 24px;
+    padding: 64px 32px;
+  }
+  .cta-final h2 { margin-bottom: 14px; }
+  .cta-final p { color: var(--text-muted); margin-bottom: 30px; }
+
+  /* ---------- Footer ---------- */
+  footer {
+    border-top: 1px solid var(--surface-border);
+    padding: 40px 0;
+  }
+  footer .wrap {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+  footer .fbrand { display: flex; align-items: center; gap: 10px; font-family: var(--display); font-weight: 600; }
+  footer .fbrand svg { width: 20px; height: 20px; }
+  footer ul { list-style: none; display: flex; gap: 22px; font-size: .85rem; color: var(--text-muted); flex-wrap: wrap; }
+  footer ul a { text-decoration: none; }
+  footer ul a:hover { color: var(--text); }
+  .fnote { font-size: .78rem; color: var(--text-muted); margin-top: 18px; }
+</style>
+</head>
+<body>
+
+<div id="stars"></div>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#top">
+      <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" fill="#8b7ff0"/><circle cx="8.5" cy="10" r="7.2" fill="#0a0a12"/></svg>
+      LUNA BOT
+    </a>
+    <div class="nav-links">
+      <ul>
+        <li><a href="#modulos">Módulos</a></li>
+        <li><a href="#comandos">Comandos</a></li>
+        <li><a href="#instalacion">Instalación</a></li>
+      </ul>
+      <a class="nav-cta" id="nav-invite" href="#" target="_blank" rel="noopener">Invitar</a>
+    </div>
+  </div>
+</nav>
+
+<header id="top" class="hero">
+  <div class="wrap" style="display:contents">
+    <div>
+      <div class="eyebrow"><span class="dot"></span> En línea para Hijos de la Luna</div>
+      <h1>El bot de Discord de <span class="accent">Hijos de la Luna</span></h1>
+      <p class="lead">
+        Moderación, bienvenida, música, prestigio, notificaciones de EVE
+        Online y perfiles de otros juegos — todo en un solo bot, activable
+        módulo por módulo.
+      </p>
+      <div class="hero-ctas">
+        <a class="btn btn-primary" id="hero-invite" href="#" target="_blank" rel="noopener">
+          Invitar a mi servidor
+        </a>
+        <a class="btn btn-ghost" href="#comandos">Ver el manual</a>
+      </div>
+    </div>
+    <div class="hero-orbit" aria-hidden="true">
+      <div class="ring ring--3"></div>
+      <div class="ring ring--2"><div class="sat"></div></div>
+      <div class="ring ring--1"></div>
+      <div class="moon"></div>
+    </div>
+  </div>
+</header>
+
+<div class="stats">
+  <div class="wrap">
+    <div class="stat"><b>10</b><span>Módulos</span></div>
+    <div class="stat"><b>65+</b><span>Comandos</span></div>
+    <div class="stat"><b>24/7</b><span>Notificaciones de zKill</span></div>
+    <div class="stat"><b>/ayuda</b><span>Guía dentro de Discord</span></div>
+  </div>
+</div>
+
+<section id="modulos">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="eyebrow">Módulos</div>
+      <h2>Activa solo lo que tu servidor necesita</h2>
+      <p>Cada módulo se puede prender o apagar por separado. Esto es lo que trae Luna Bot de fábrica.</p>
+    </div>
+    <div class="modules" id="modules-grid"></div>
+  </div>
+</section>
+
+<section id="comandos">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="eyebrow">Manual de usuario</div>
+      <h2>Todos los comandos</h2>
+      <p>Esta lista se genera dentro de Discord con <code style="font-family:var(--mono);color:var(--accent-2)">/ayuda</code> — aquí tienes la misma información para consultar sin abrir Discord.</p>
+    </div>
+    <div class="cmd-groups" id="cmd-groups"></div>
+  </div>
+</section>
+
+<section id="instalacion">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="eyebrow">Para administradores</div>
+      <h2>¿Quieres correr tu propia instancia?</h2>
+      <p>Luna Bot es de código abierto para la comunidad. Así se instala desde cero.</p>
+    </div>
+    <div class="steps">
+      <div class="step" data-n="1">
+        <h4>Instala los requisitos del sistema</h4>
+        <p>Python 3.10+, FFmpeg y Tesseract OCR. Ver la Guía de Instalación completa para cada sistema operativo.</p>
+      </div>
+      <div class="step" data-n="2">
+        <h4>Instala las dependencias de Python</h4>
+        <p>Con <code>uv sync</code> (recomendado) o <code>pip install -r requerimientos.txt</code>.</p>
+      </div>
+      <div class="step" data-n="3">
+        <h4>Configura tu <code>.env</code></h4>
+        <p>Token de Discord como mínimo; las API keys de EVE/Riot/PUBG/Anthropic son opcionales según qué módulos actives.</p>
+      </div>
+      <div class="step" data-n="4">
+        <h4>Arranca el bot</h4>
+        <p><code>uv run python proyecto-luna/main.py</code> — y listo, ya puedes invitarlo a tu servidor.</p>
+      </div>
+    </div>
+    <div style="margin-top:36px">
+      <a class="btn btn-ghost" id="docs-link" href="#" target="_blank" rel="noopener">Ver guía de instalación completa →</a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="cta-final">
+      <h2>Trae Luna Bot a tu servidor</h2>
+      <p>Gratis, de código abierto, y pensado para comunidades de EVE Online.</p>
+      <a class="btn btn-primary" id="cta-invite" href="#" target="_blank" rel="noopener">Invitar a mi servidor</a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div class="fbrand">
+      <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" fill="#8b7ff0"/><circle cx="8.5" cy="10" r="7.2" fill="#0a0a12"/></svg>
+      LUNA BOT
+    </div>
+    <ul>
+      <li><a id="link-support" href="#" target="_blank" rel="noopener">Soporte</a></li>
+      <li><a id="link-github" href="#" target="_blank" rel="noopener">Código fuente</a></li>
+      <li><a id="link-tos" href="#" target="_blank" rel="noopener">Términos de Servicio</a></li>
+      <li><a id="link-privacy" href="#" target="_blank" rel="noopener">Privacidad</a></li>
+    </ul>
+  </div>
+  <div class="wrap fnote">Hecho por y para Hijos de la Luna. No afiliado a CCP Games ni a EVE Online.</div>
+</footer>
+
+<script>
+/* ================================================================
+   CONFIG — edita estos valores antes de publicar la página.
+   Es lo único que tienes que tocar en todo el archivo.
+   ================================================================ */
+const CONFIG = {
+  INVITE_URL: "https://discord.com/oauth2/authorize?client_id=TU_CLIENT_ID&permissions=TU_PERMISOS&scope=bot%20applications.commands",
+  SUPPORT_SERVER_URL: "https://discord.gg/TU_INVITE_DE_SOPORTE",
+  GITHUB_URL: "https://github.com/tu-usuario/eve-bot",
+  DOCS_URL: "https://github.com/tu-usuario/eve-bot/blob/main/documentacion/desarrollo/guia-instalacion.md",
+  TOS_URL: "https://github.com/tu-usuario/eve-bot/blob/main/terminos-de-servicio.md",
+  PRIVACY_URL: "https://github.com/tu-usuario/eve-bot/blob/main/politica-de-privacidad.md",
+};
+
+["nav-invite", "hero-invite", "cta-invite"].forEach(id => {
+  document.getElementById(id).href = CONFIG.INVITE_URL;
+});
+document.getElementById("link-support").href = CONFIG.SUPPORT_SERVER_URL;
+document.getElementById("link-github").href = CONFIG.GITHUB_URL;
+document.getElementById("docs-link").href = CONFIG.DOCS_URL;
+document.getElementById("link-tos").href = CONFIG.TOS_URL;
+document.getElementById("link-privacy").href = CONFIG.PRIVACY_URL;
+
+/* ================================================================
+   Datos de módulos y comandos — generado a partir del manual real.
+   Si agregas/quitas comandos del bot, actualiza esto también.
+   ================================================================ */
+const MODULES = [
+  { name: "Administración", desc: "Configuración del servidor, módulos y ayuda dentro de Discord.", icon: "gear" },
+  { name: "Bienvenida", desc: "Mensaje automático y personalizable para nuevos miembros.", icon: "wave" },
+  { name: "Moderación", desc: "Kick/ban/timeout/warn + AutoMod por puntaje de riesgo, con OCR de imágenes.", icon: "shield" },
+  { name: "Actividad", desc: "Rol automático de inactividad tras N días sin escribir.", icon: "clock" },
+  { name: "Prestigio", desc: "Sistema de puntos de prestigio y ranking de la comunidad.", icon: "star" },
+  { name: "Utilidades", desc: "Generador de timestamps con formato nativo de Discord.", icon: "tool" },
+  { name: "Música", desc: "Reproducción de audio de YouTube, con pausa y reanudación real.", icon: "music" },
+  { name: "EVE Online", desc: "zKill, precios de mercado, noticias oficiales y asesor de fits.", icon: "orbit" },
+  { name: "Auto-rol", desc: "Asignación automática de un rol a nuevos miembros.", icon: "tag" },
+  { name: "LunaGG", desc: "Perfiles de League of Legends, TFT y PUBG, estilo OP.GG.", icon: "game" },
+  { name: "Donaciones", desc: "Link de PayPal para apoyar el mantenimiento del bot.", icon: "star" },
+];
+
+const ICONS = {
+  gear: '<path d="M12 15a3 3 0 100-6 3 3 0 000 6z" stroke="currentColor" stroke-width="1.6"/><path d="M19 12a7 7 0 00-.1-1.2l2-1.6-2-3.4-2.3.9a7 7 0 00-2-1.2L14 3h-4l-.4 2.4a7 7 0 00-2 1.2l-2.3-.9-2 3.4 2 1.6A7 7 0 005 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.3-.9c.6.5 1.3.9 2 1.2L10 21h4l.4-2.4a7 7 0 002-1.2l2.3.9 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z" stroke="currentColor" stroke-width="1.3" fill="none"/>',
+  wave: '<path d="M4 12c2-3 4-3 6 0s4 3 6 0 4-3 6 0" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>',
+  shield: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/>',
+  clock: '<circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M12 8v4l3 2" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>',
+  star: '<path d="M12 3l2.6 5.9 6.4.6-4.8 4.3 1.4 6.3L12 16.9 6.4 20.1l1.4-6.3-4.8-4.3 6.4-.6L12 3z" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linejoin="round"/>',
+  tool: '<path d="M15 4l5 5-9 9-5.5.5L6 13l9-9z" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/>',
+  music: '<circle cx="7" cy="17" r="2.4" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="17" cy="15" r="2.4" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M9.4 17V6.5L19.4 5v10" stroke="currentColor" stroke-width="1.5" fill="none"/>',
+  orbit: '<circle cx="12" cy="12" r="2.2" fill="currentColor"/><ellipse cx="12" cy="12" rx="9" ry="4" stroke="currentColor" stroke-width="1.3" fill="none"/><ellipse cx="12" cy="12" rx="4" ry="9" stroke="currentColor" stroke-width="1.3" fill="none" transform="rotate(30 12 12)"/>',
+  tag: '<path d="M4 4h7l9 9-7 7-9-9V4z" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/>',
+  game: '<rect x="3" y="8" width="18" height="9" rx="4" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M8 11v4M6 13h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="16.5" cy="12" r="1" fill="currentColor"/><circle cx="18.5" cy="14" r="1" fill="currentColor"/>',
+};
+
+const grid = document.getElementById("modules-grid");
+MODULES.forEach(m => {
+  const el = document.createElement("div");
+  el.className = "module-card";
+  el.innerHTML = `<div class="icon"><svg width="18" height="18" viewBox="0 0 24 24">${ICONS[m.icon]}</svg></div>
+    <h3>${m.name}</h3><p>${m.desc}</p>`;
+  grid.appendChild(el);
+});
+
+const CMD_GROUPS = [
+  { title: "Administración", cmds: [
+    ["/ayuda [comando]", "Ayuda general o de un comando específico."],
+    ["/config show", "Muestra la configuración activa del servidor."],
+    ["/config channel", "Asigna un canal a una función del bot."],
+    ["/config role", "Asigna un rol a una función del bot."],
+    ["/modulos", "Lista todos los módulos y su estado."],
+    ["/togglemodulo", "Activa o desactiva un módulo."],
+    ["/estado", "Muestra el estado general del bot."],
+  ]},
+  { title: "Moderación", cmds: [
+    ["/warn", "Registra una advertencia (con DM al usuario)."],
+    ["/warns", "Historial de advertencias de un miembro."],
+    ["/kick", "Expulsa a un miembro."],
+    ["/ban / /unban", "Banea o quita el baneo a un miembro."],
+    ["/softban", "Limpia mensajes recientes sin banear permanentemente."],
+    ["/timeout", "Aplica un tiempo muerto temporal."],
+    ["/purge", "Borra varios mensajes de golpe."],
+    ["/verify / /unverify", "Marca o quita la verificación de un miembro."],
+  ]},
+  { title: "Música", cmds: [
+    ["/join / /leave", "El bot entra o sale del canal de voz."],
+    ["/play", "Busca y reproduce (o encola) una canción."],
+    ["/skip", "Salta a la siguiente canción."],
+    ["/stop", "Pausa la reproducción."],
+    ["/resume", "Reanuda justo por donde quedó."],
+    ["/playlist", "Muestra la lista de reproducción."],
+  ]},
+  { title: "Prestigio", cmds: [
+    ["/prestigio", "Muestra los puntos de prestigio de alguien."],
+    ["/rankprestigio", "Top 10 de prestigio del servidor."],
+    ["/prestigioup / /prestigiodown", "Otorga o penaliza prestigio (admin)."],
+  ]},
+  { title: "EVE Online", cmds: [
+    ["/precio", "Busca el precio de un item en el mercado de Jita."],
+    ["/zkill corporacion / alianza", "Añade una entidad a la watchlist de bajas (admin)."],
+    ["/zkill list", "Muestra la watchlist actual del servidor."],
+    ["/fit", "Sugerencia de fit para nave y actividad, con IA."],
+  ]},
+  { title: "Otros juegos (LunaGG)", cmds: [
+    ["/lol", "Perfil de League of Legends (rango, KDA, winrate)."],
+    ["/tft", "Perfil de Teamfight Tactics."],
+    ["/pubg", "Perfil de PUBG."],
+  ]},
+  { title: "Utilidades", cmds: [
+    ["/timestamp", "Genera un timestamp con formato de Discord."],
+    ["/inactividad", "Fuerza la revisión de miembros inactivos."],
+    ["/autorole set", "Configura el rol automático para nuevos miembros."],
+    ["/donate", "Muestra el link de PayPal para apoyar el bot."],
+  ]},
+];
+
+const cmdWrap = document.getElementById("cmd-groups");
+CMD_GROUPS.forEach((g, i) => {
+  const details = document.createElement("details");
+  details.className = "cmd-group";
+  if (i === 0) details.open = true;
+  const rows = g.cmds.map(([c, d]) => `<div class="cmd-row"><code>${c}</code><span>${d}</span></div>`).join("");
+  details.innerHTML = `<summary>${g.title} <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M9 5l7 7-7 7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></summary>
+    <div class="cmd-list">${rows}</div>`;
+  cmdWrap.appendChild(details);
+});
+
+/* ---------- Estrellas de fondo ---------- */
+const starsContainer = document.getElementById("stars");
+for (let i = 0; i < 90; i++) {
+  const s = document.createElement("div");
+  s.className = "star";
+  const size = Math.random() * 2 + 0.5;
+  s.style.width = s.style.height = size + "px";
+  s.style.top = Math.random() * 100 + "%";
+  s.style.left = Math.random() * 100 + "%";
+  s.style.animationDelay = (Math.random() * 4) + "s";
+  starsContainer.appendChild(s);
+}
+</script>
+</body>
+</html>

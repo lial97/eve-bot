@@ -16,6 +16,31 @@ load_dotenv(Path(__file__).parent / ".env")
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
 
 # ----------------------------------------------------------------
+#  DUEÑO DEL BOT (comandos privados tipo /broadcast)
+# ----------------------------------------------------------------
+
+# Tu Discord user ID (clic derecho en tu avatar con Modo desarrollador → Copiar ID).
+# Solo ese/esos IDs pueden ejecutar comandos owner-only. administrator NO basta.
+def _parse_owner_ids() -> frozenset[int]:
+    ids: set[int] = set()
+    single = os.getenv("OWNER_ID", "").strip()
+    if single:
+        ids.add(int(single))
+    for part in os.getenv("OWNER_IDS", "").split(","):
+        part = part.strip()
+        if part:
+            ids.add(int(part))
+    return frozenset(ids)
+
+
+OWNER_IDS = _parse_owner_ids()
+
+# Servidor donde Discord muestra /broadcast en el autocompletado.
+# En el resto de guilds el comando NO se sincroniza (nadie lo ve).
+# Clic derecho en el icono del servidor → Copiar ID de servidor.
+OWNER_GUILD_ID = int(os.getenv("OWNER_GUILD_ID")) if os.getenv("OWNER_GUILD_ID") else None
+
+# ----------------------------------------------------------------
 #  IDENTIFICACIÓN ANTE APIs EXTERNAS
 # ----------------------------------------------------------------
 
@@ -88,6 +113,24 @@ PUBG_API_KEY = os.getenv("PUBG_API_KEY")
 PAYPAL_DONATE_URL = os.getenv("PAYPAL_DONATE_URL", "https://paypal.me/TU_LINK_AQUI")
 
 # ----------------------------------------------------------------
+#  REDES SOCIALES (módulo social: Twitch / YouTube / Kick)
+# ----------------------------------------------------------------
+# Solo credenciales de apps aquí. Las cuentas a vigilar las elige cada
+# servidor con /social … y se guardan en SQLite (NO en este .env).
+
+# Twitch Helix — https://dev.twitch.tv/console
+TWITCH_CLIENT_ID = os.getenv("TWITCH_CLIENT_ID")
+TWITCH_CLIENT_SECRET = os.getenv("TWITCH_CLIENT_SECRET")
+
+# Kick Public API — https://kick.com/settings/developer
+KICK_CLIENT_ID = os.getenv("KICK_CLIENT_ID")
+KICK_CLIENT_SECRET = os.getenv("KICK_CLIENT_SECRET")
+
+# YouTube Data API v3 — OPCIONAL. El RSS funciona sin key; la key solo
+# ayuda a resolver @handles si el scrape falla. console.cloud.google.com
+YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+
+# ----------------------------------------------------------------
 #  MÓDULOS (mapeo nombre → ruta del cog)
 # ----------------------------------------------------------------
 
@@ -106,4 +149,5 @@ MODULE_EXTENSIONS = {
     "autorole":   "cogs.autorole",    # Asignación automática de roles a nuevos miembros
     "lunagg":     "cogs.lunaGG",      # Estadísticas de LoL, TFT y PUBG
     "donate":     "cogs.donate",      # Comandos de donación
+    "social":     "cogs.social",      # Alertas Twitch / YouTube / Kick
 }

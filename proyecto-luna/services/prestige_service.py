@@ -47,15 +47,15 @@ class PrestigeService:
                 
                 await LoggingService.log_action(
                     bot, guild,
-                    "Prestigio Actualizado",
-                    f"Se ha modificado el prestigio de un usuario.",
+                    "Prestigio · Puntos actualizados",
+                    "Se registró un cambio en el puntaje de prestigio.",
                     discord.Color.orange() if amount < 0 else discord.Color.green(),
-                    member,
+                    subject=member,
                     fields={
                         "Cambio": f"{amount:+.2f}",
-                        "Puntos Totales": f"{points:.2f}",
-                        "Razón": reason
-                    }
+                        "Total": f"{points:.2f}",
+                        "Motivo": reason,
+                    },
                 )
 
             if points <= PrestigeService.BAN_THRESHOLD:
@@ -73,11 +73,11 @@ class PrestigeService:
                             await guild.ban(member, reason=f"Prestigio {points}: {reason}")
                             await LoggingService.log_action(
                                 bot, guild,
-                                "Baneo Automático: Prestigio Crítico",
-                                f"El usuario ha sido baneado automáticamente al alcanzar {points} puntos de prestigio.",
+                                "Prestigio · Baneo automático",
+                                f"El miembro alcanzó **{points:.2f}** puntos (umbral crítico).",
                                 discord.Color.dark_red(),
-                                member,
-                                fields={"Razón Final": reason}
+                                subject=member,
+                                fields={"Motivo": reason},
                             )
                         except discord.Forbidden:
                             # Notificar en logs si es posible
@@ -107,14 +107,12 @@ class PrestigeService:
                 
                 await LoggingService.log_action(
                     bot, guild,
-                    "Prestigio Reseteado",
-                    f"El prestigio del usuario ha sido reiniciado a 0.0 por un administrador.",
+                    "Prestigio · Puntos reiniciados",
+                    "Un administrador restableció el puntaje a **0.00**.",
                     discord.Color.blue(),
-                    member,
-                    fields={
-                        "Puntos Anteriores": f"{old_points:.2f}",
-                        "Administrador": admin_user.mention
-                    }
+                    actor=admin_user,
+                    subject=member,
+                    fields={"Puntaje anterior": f"{old_points:.2f}"},
                 )
             return 0.0
 

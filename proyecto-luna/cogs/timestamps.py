@@ -4,6 +4,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from utils.checks import check_module_enabled
+
 
 class Timestamps(commands.Cog):
     """
@@ -13,6 +15,9 @@ class Timestamps(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_module_enabled(interaction, "timestamps")
 
     @app_commands.command(name="timestamp", description="Genera un timestamp legible para Discord")
     @app_commands.describe(
@@ -65,7 +70,7 @@ class Timestamps(commands.Cog):
         embed.add_field(name="Vista previa", value=discord_ts, inline=False)
         embed.add_field(name="Código (copiar y pegar)", value=f"`{discord_ts}`", inline=False)
         
-        await interaction.response.send_message(embed=embed)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
 async def setup(bot):

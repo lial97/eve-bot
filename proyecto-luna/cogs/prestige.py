@@ -1,11 +1,11 @@
 import random
-from datetime import datetime, timedelta
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
-from database import Prestige, SessionLocal
+from database import SessionLocal, is_module_enabled
+from utils.checks import check_module_enabled
 from services.prestige_service import PrestigeService
 
 
@@ -18,6 +18,9 @@ class PrestigeCog(commands.Cog):
       - Baja entre -0.1 y -3.0 puntos con /prestigiodown (valor aleatorio).
       - Si los puntos llegan a -10 o menos, el bot banea automáticamente al miembro.
     Los puntos persisten en la tabla 'prestige' de SQLite (ver database.py).
+
+    Activar/desactivar el módulo completo: /togglemodulo prestige
+    (ya no hay /prestige enable|disable ni flag prestige_enabled).
     """
 
     # Constantes de clase: cambiarlas aquí afecta todo el sistema de prestigio.
@@ -27,21 +30,25 @@ class PrestigeCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_module_enabled(interaction, "prestige")
+
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         """
         Otorga +0.1 puntos de prestigio por cada mensaje, respetando el intervalo mínimo.
-        El cooldown de 1 minuto evita que los usuarios hagan farming enviando mensajes
-        vacíos o repetidos para acumular puntos rápidamente.
-        Ignoramos bots y mensajes fuera de servidores (DMs).
         """
         if message.author.bot or not message.guild:
             return
 
+        # Un solo interruptor: el módulo por servidor (GuildModule).
+        if not is_module_enabled(message.guild.id, "prestige"):
+            return
+
         PrestigeService.reward_message(
-            message.guild.id, 
-            message.author.id, 
-            interval_minutes=self.REWARD_INTERVAL_MIN, 
+            message.guild.id,
+            message.author.id,
+            interval_minutes=self.REWARD_INTERVAL_MIN,
             amount=self.REWARD_AMOUNT
         )
 
@@ -54,7 +61,7 @@ class PrestigeCog(commands.Cog):
         Aplica una penalización de prestigio y puede banear si el total cruza el umbral.
         """
         penalty = round(random.uniform(-3.0, -0.1), 2)
-        
+
         new_points = await PrestigeService.add_prestige(
             interaction.guild.id,
             member.id,
@@ -139,10 +146,25 @@ class PrestigeCog(commands.Cog):
         description = []
         for rank, record in enumerate(records, start=1):
             member = interaction.guild.get_member(record.user_id)
-            name = member.display_name if member else f"Usuario ID {record.user_id}"
+            name = member.display_name if member else "Miembro no disponible"
             description.append(f"**{rank}.** {name} — {record.points:.2f}")
 
         await interaction.response.send_message("\n".join(description))
+
+    # ------------------------------------------------------------------
+    # Grupo /prestige — solo status (activar/desactivar = /togglemodulo)
+    # ------------------------------------------------------------------
+    prestige_group = app_commands.Group(name="prestige", description="Configuración del sistema de prestigio")
+
+    @prestige_group.command(name="status", description="Muestra si el sistema de prestigio está activo en este servidor")
+    @app_commands.default_permissions(administrator=True)
+    async def status(self, interaction: discord.Interaction):
+        # Si el comando existe y pasó interaction_check, el módulo ya está activo.
+        await interaction.response.send_message(
+            "Sistema de prestigio: **Activado ✅** en este servidor.\n"
+            "Para desactivarlo usa `/togglemodulo prestige`.",
+            ephemeral=True,
+        )
 
 
 async def setup(bot):

@@ -1,0 +1,126 @@
+import logging
+
+from config import OWNER_GUILD_ID
+from database import is_module_enabled
+
+logger = logging.getLogger(__name__)
+
+# Mapea cada nombre de módulo (los mismos de modules.json / guild_modules) al
+# nombre de la(s) clase(s) Cog que lo implementan. Un módulo puede tener más
+# de un Cog (ej. "eve_online" agrupa 4 cogs distintos en cogs/eve_online/).
+# Si agregas un módulo nuevo, agrégalo aquí también o sus comandos nunca se
+# ocultarán correctamente cuando el módulo esté desactivado en un servidor.
+MODULE_COG_NAMES = {
+    "admin": ["Admin"],
+    "welcome": ["Welcome"],
+    "moderation": ["Moderation"],
+    "roles": ["Roles"],
+    "prestige": ["PrestigeCog"],
+    "timestamps": ["Timestamps"],
+    "music": ["Music"],
+    "eve_online": ["Zkill", "Prices", "EventsEve", "FitAdvisor"],
+    "autorole": ["AutoRole"],
+    "lunagg": ["LunaGG"],
+    "donate": ["Donate"],
+    "social": ["Social"],
+}
+
+# Comandos del cog Owner: viven en el árbol en memoria, pero en Discord solo
+# se suben al guild OWNER_GUILD_ID. Así nadie más los ve en el autocompletado.
+OWNER_ONLY_COMMANDS = ("broadcast",)
+
+
+async def clear_global_commands(bot) -> int:
+    """
+    Elimina todos los slash commands registrados GLOBALMENTE en Discord.
+
+    Usa la API HTTP directamente para no llamar a bot.tree.clear_commands(),
+    porque eso vaciaría el árbol en memoria y copy_global_to() dejaría de
+    tener comandos que copiar a cada guild.
+
+    Discord muestra en el autocompletado la UNIÓN de comandos globales + guild.
+    Si quedan comandos globales vivos, los de módulos desactivados siguen
+    apareciendo aunque el sync por servidor esté correcto.
+  """
+    global_cmds = await bot.http.get_global_commands(bot.application_id)
+    for cmd in global_cmds:
+        await bot.http.delete_global_command(bot.application_id, cmd["id"])
+    logger.info("Comandos globales eliminados de Discord: %d", len(global_cmds))
+    return len(global_cmds)
+
+
+async def sync_guild_commands(bot, guild) -> None:
+    """
+    Registra en Discord SOLO los comandos de los módulos que están activos
+    para ESTE servidor específico. Antes, los 46 comandos se registraban
+    globalmente para todos los servidores por igual: aunque un módulo
+    estuviera desactivado en un servidor, su comando seguía apareciendo en
+    el autocompletado de "/" (solo se bloqueaba al intentar usarlo).
+
+    Cómo funciona:
+    1. copy_global_to() copia el árbol completo de comandos globales como una
+       "capa" propia para este guild (independiente de la copia global).
+    2. Por cada módulo desactivado en este guild, se eliminan de esa copia
+       los comandos que pertenecen a sus Cogs — así ya no aparecen en Discord
+       para ESTE servidor, sin afectar a los demás.
+    3. sync(guild=guild) sube esa copia filtrada. A diferencia del sync
+       global (que puede tardar hasta 1 hora en propagarse), un sync por
+       guild se aplica casi al instante.
+
+    Se debe llamar: al iniciar el bot (para cada guild), al entrar a un
+    servidor nuevo, y cada vez que /togglemodulo o /config module cambian
+    el estado de un módulo para un guild.
+    """
+    try:
+        bot.tree.clear_commands(guild=guild)
+        bot.tree.copy_global_to(guild=guild)
+
+        for module_name, cog_names in MODULE_COG_NAMES.items():
+            if is_module_enabled(guild.id, module_name):
+                continue  # Módulo activo: sus comandos se quedan tal cual
+
+            logger.info("[sync-debug] %s: módulo '%s' desactivado, buscando sus comandos...", guild.name, module_name)
+            for cog_name in cog_names:
+                cog = bot.get_cog(cog_name)
+                if cog is None:
+                    logger.info("[sync-debug]   cog '%s' NO encontrado (bot.get_cog devolvió None)", cog_name)
+                    continue
+                # get_app_commands() omite el grupo raíz de GroupCog (parent != None
+                # en los hijos). Hay que incluir cog.app_command para quitar /social etc.
+                app_cmds = list(cog.get_app_commands())
+                root_group = getattr(cog, "app_command", None)
+                if root_group is not None and root_group not in app_cmds:
+                    app_cmds.append(root_group)
+                logger.info("[sync-debug]   cog '%s' encontrado, comandos: %s", cog_name, [c.name for c in app_cmds])
+                for command in app_cmds:
+                    removed = bot.tree.remove_command(command.name, guild=guild)
+                    logger.info(
+                        "[sync-debug]     remove_command('%s') -> %s",
+                        command.name,
+                        "OK" if removed else "NO ENCONTRADO EN EL ÁRBOL DEL GUILD",
+                    )
+
+        # Owner-only: quitar de todos los guilds excepto OWNER_GUILD_ID.
+        # Si OWNER_GUILD_ID no está en .env, no se publica en ninguno.
+        for command_name in OWNER_ONLY_COMMANDS:
+            if OWNER_GUILD_ID is not None and guild.id == OWNER_GUILD_ID:
+                continue
+            removed = bot.tree.remove_command(command_name, guild=guild)
+            logger.info(
+                "[sync-debug] %s: owner-only '%s' -> %s",
+                guild.name,
+                command_name,
+                "ocultado" if removed else "no estaba",
+            )
+
+        synced = await bot.tree.sync(guild=guild)
+        logger.info(
+            "[sync-debug] %s: sync final subió %d comandos: %s",
+            guild.name,
+            len(synced),
+            [c.name for c in synced],
+        )
+    except Exception:
+        # Un fallo al sincronizar un guild puntual no debe tumbar el bot
+        # ni impedir que se sincronicen los demás servidores.
+        logger.exception("Error sincronizando comandos por-guild para %s (%s)", guild.name, guild.id)

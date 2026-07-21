@@ -1,5 +1,7 @@
 import asyncio
-from functools import partial
+import os
+import tempfile
+import uuid
 
 import discord
 from discord import app_commands
@@ -7,29 +9,57 @@ from discord.ext import commands
 from yt_dlp import YoutubeDL
 
 from services.logging_service import LoggingService
+from utils.checks import check_module_enabled
 
-# Opciones para yt_dlp: solo audio, sin descargar el archivo (streaming directo).
+# Carpeta temporal donde se descarga el audio antes de reproducirlo.
+# Se usa un archivo por canción (nombre único con uuid) para evitar choques
+# entre canciones de distintos servidores reproduciéndose al mismo tiempo.
+MUSIC_CACHE_DIR = os.path.join(tempfile.gettempdir(), "lunabot_music")
+os.makedirs(MUSIC_CACHE_DIR, exist_ok=True)
+
+# Opciones base para yt_dlp.
 # noplaylist=True evita que un link de playlist de YouTube encole todo el álbum.
+#
+# IMPORTANTE — por qué se descarga a archivo en vez de streamear la URL directa:
+# Las URLs de audio que YouTube entrega (googlevideo.com) están cada vez más
+# atadas a la sesión que resolvió su challenge de JavaScript (yt-dlp + deno).
+# Si le pasamos esa URL directo a FFmpeg, YouTube devuelve 403 aunque copiemos
+# los headers, porque la petición no viene de la misma "sesión". La solución
+# confiable es dejar que yt-dlp descargue el archivo (con sus cookies, headers
+# y reintentos) y que FFmpeg reproduzca ese archivo ya en disco.
 YTDL_OPTIONS = {
-    "format": "bestaudio/best",
+    # Prioriza audio ≤128 kbps: archivos más pequeños y descarga más rápida.
+    # Suficiente para voz en Discord; si no hay match, cae a worstaudio/best.
+    "format": "bestaudio[abr<=128]/worstaudio/best",
     "quiet": True,
     "no_warnings": True,
     "default_search": "auto",   # Permite buscar por nombre además de por URL
     "noplaylist": True,
+    # Cookies de una cuenta de YouTube dedicada — necesarias porque el servidor
+    # corre en una IP de datacenter (Oracle Cloud) y YouTube bloquea esas IPs
+    # con "Sign in to confirm you're not a bot" si no hay sesión.
+    "cookiefile": "/home/alexanderlinares_dev/eve-bot/proyecto-luna/cookies.txt",
+    # Permite a yt-dlp descargar el script que resuelve el challenge de JS de
+    # YouTube (requiere el runtime de JS "deno" instalado en el sistema).
+    "remote_components": ["ejs:github"],
+    # Ruta explícita al binario de deno — evita depender de que el PATH de la
+    # sesión/proceso que corre el bot tenga a ~/.deno/bin agregado.
+    "js_runtimes": {"deno": {"path": "/home/alexanderlinares_dev/.deno/bin/deno"}},
 }
 
-# Opciones para FFmpeg:
-# -reconnect* → reconecta automáticamente si el stream de YouTube se corta.
+# Opciones para FFmpeg al reproducir un archivo YA DESCARGADO en disco.
 # -vn → ignora el video (solo procesa audio), reduce CPU.
 FFMPEG_OPTIONS = {
-    "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
+    "before_options": "",
     "options": "-vn",
 }
 
 
 class Music(commands.Cog):
     """
-    Cog de música — reproduce audio de YouTube en canales de voz usando yt_dlp + FFmpeg.
+    Cog de música — descarga audio de YouTube con yt_dlp y lo reproduce en
+    canales de voz con FFmpeg a partir del archivo ya descargado en disco
+    (no se streamea la URL directa de YouTube; ver nota en YTDL_OPTIONS).
     Cola de reproducción en memoria (self.queues), una por servidor.
     Requiere: pip install yt-dlp discord.py[voice] y FFmpeg instalado en el sistema.
     Comandos: /join, /leave, /play, /skip, /stop (pausa), /resume, /playlist
@@ -37,33 +67,86 @@ class Music(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        # Colas en memoria: {guild_id: [{"title": ..., "url": ..., "webpage_url": ...}]}
+        # Colas en memoria: {guild_id: [{"title": ..., "file_path": ..., "webpage_url": ...}]}
         # Se borran al reiniciar el bot o al usar !leave / !stop.
         self.queues = {}
         # Tareas de desconexión automática: {guild_id: asyncio.Task}
         self.disconnect_tasks = {}
-        self.ytdl = YoutubeDL(YTDL_OPTIONS)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_module_enabled(interaction, "music")
 
     def _get_queue(self, guild_id: int) -> list:
         # setdefault crea la lista si el servidor no tiene cola todavía,
         # evitando un KeyError en la primera llamada.
         return self.queues.setdefault(guild_id, [])
 
-    async def _extract_info(self, search: str) -> dict | None:
+    async def _extract_metadata(self, search: str) -> dict | None:
         """
-        Obtiene la info del audio (URL de stream, título) sin descargar el archivo.
-        yt_dlp.extract_info es bloqueante (I/O síncrono), por eso se ejecuta en
-        run_in_executor para no bloquear el event loop de asyncio mientras busca.
-        Si el resultado tiene 'entries', es una playlist — tomamos solo el primer item.
+        Resuelve título y URL de YouTube sin descargar el archivo (rápido).
+        Permite responder al usuario en pocos segundos mientras la descarga sigue.
         """
         loop = self.bot.loop
-        partial_func = partial(self.ytdl.extract_info, search, download=False)
-        data = await loop.run_in_executor(None, partial_func)
-        if data is None:
+
+        def _run():
+            with YoutubeDL(YTDL_OPTIONS) as ydl:
+                info = ydl.extract_info(search, download=False)
+                if info and "entries" in info:
+                    info = info["entries"][0]
+                return info
+
+        info = await loop.run_in_executor(None, _run)
+        if info is None:
             return None
-        if "entries" in data:
-            return data["entries"][0]
-        return data
+
+        return {
+            "title": info.get("title", "Canción sin título"),
+            "webpage_url": info.get("webpage_url"),
+        }
+
+    async def _download_audio(self, source: str, *, title: str | None = None) -> dict | None:
+        """
+        Descarga el audio a un archivo temporal único.
+        `source` debe ser una URL de YouTube (idealmente la de _extract_metadata).
+        Es bloqueante (I/O + red), por eso se ejecuta en run_in_executor.
+        """
+        loop = self.bot.loop
+        unique_id = uuid.uuid4().hex
+        download_opts = {
+            **YTDL_OPTIONS,
+            "outtmpl": os.path.join(MUSIC_CACHE_DIR, f"{unique_id}.%(ext)s"),
+        }
+
+        def _run():
+            with YoutubeDL(download_opts) as ydl:
+                info = ydl.extract_info(source, download=True)
+                if info and "entries" in info:
+                    info = info["entries"][0]
+                return info
+
+        info = await loop.run_in_executor(None, _run)
+        if info is None:
+            return None
+
+        downloads = info.get("requested_downloads") or []
+        if not downloads or "filepath" not in downloads[0]:
+            return None
+
+        return {
+            "title": title or info.get("title", "Canción sin título"),
+            "webpage_url": info.get("webpage_url"),
+            "file_path": downloads[0]["filepath"],
+        }
+
+    @staticmethod
+    def _cleanup_file(file_path: str | None):
+        """Borra el archivo de audio temporal tras terminar de reproducirlo."""
+        if not file_path:
+            return
+        try:
+            os.remove(file_path)
+        except OSError:
+            pass
 
     async def _start_playback(self, interaction: discord.Interaction):
         """
@@ -85,11 +168,12 @@ class Music(commands.Cog):
 
         text_channel = interaction.channel
         song = queue.pop(0)
-        source = discord.FFmpegPCMAudio(song["url"], **FFMPEG_OPTIONS)
+        source = discord.FFmpegPCMAudio(song["file_path"], **FFMPEG_OPTIONS)
 
         def after_play(error):
             if error and text_channel is not None:
                 self.bot.loop.create_task(text_channel.send(f"Error al reproducir la canción: {error}"))
+            self._cleanup_file(song.get("file_path"))
             self.bot.loop.create_task(self._play_next(interaction))
 
         voice_client.play(source, after=after_play)
@@ -98,12 +182,13 @@ class Music(commands.Cog):
 
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Música: Iniciando Reproducción",
-            f"Reproduciendo: **{song['title']}**",
+            "Música · Reproducción iniciada",
+            f"**{song['title']}**",
             discord.Color.purple(),
-            interaction.user,
-            fields={"URL": song.get("webpage_url", "N/A")}
+            actor=interaction.user,
+            fields={"Enlace": LoggingService.format_link("YouTube", song.get("webpage_url"))},
         )
+
     async def _play_next(self, interaction: discord.Interaction):
         """
         Avanza al siguiente item en la cola al terminar la canción actual.
@@ -118,7 +203,7 @@ class Music(commands.Cog):
             # Si la cola está vacía, iniciamos el temporizador de desconexión
             self.bot.loop.create_task(self._schedule_disconnect(interaction))
             return
-        
+
         # Si hay canciones, nos aseguramos de que no haya una tarea de desconexión pendiente
         self._cancel_disconnect_task(interaction.guild.id)
         voice_client = interaction.guild.voice_client
@@ -127,11 +212,12 @@ class Music(commands.Cog):
 
         text_channel = interaction.channel
         song = queue.pop(0)
-        source = discord.FFmpegPCMAudio(song["url"], **FFMPEG_OPTIONS)
+        source = discord.FFmpegPCMAudio(song["file_path"], **FFMPEG_OPTIONS)
 
         def after_play(error):
             if error and text_channel is not None:
                 self.bot.loop.create_task(text_channel.send(f"Error al reproducir la canción: {error}"))
+            self._cleanup_file(song.get("file_path"))
             self.bot.loop.create_task(self._play_next(interaction))
 
         voice_client.play(source, after=after_play)
@@ -140,20 +226,19 @@ class Music(commands.Cog):
 
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Música: Siguiente Canción",
-            f"Reproduciendo ahora: **{song['title']}**",
+            "Música · Siguiente en cola",
+            f"**{song['title']}**",
             discord.Color.purple(),
-            interaction.user,
-            fields={"URL": song.get("webpage_url", "N/A")}
+            fields={"Enlace": LoggingService.format_link("YouTube", song.get("webpage_url"))},
         )
 
     async def _schedule_disconnect(self, interaction: discord.Interaction):
         """Programa la desconexión automática tras 5 minutos de inactividad."""
         guild_id = interaction.guild.id
-        
+
         # Cancelar cualquier tarea previa por si acaso
         self._cancel_disconnect_task(guild_id)
-        
+
         # Crear la nueva tarea
         task = self.bot.loop.create_task(self._disconnect_after_delay(interaction, 300))
         self.disconnect_tasks[guild_id] = task
@@ -173,16 +258,15 @@ class Music(commands.Cog):
                 await voice_client.disconnect()
                 self.queues.pop(interaction.guild.id, None)
                 self.disconnect_tasks.pop(interaction.guild.id, None)
-                
+
                 if interaction.channel:
                     await interaction.channel.send("Me he desconectado automáticamente por inactividad (5 minutos sin canciones en cola).")
-                
+
                 await LoggingService.log_action(
                     self.bot, interaction.guild,
-                    "Música: Auto-Desconexión",
-                    "El bot se ha desconectado automáticamente por inactividad.",
+                    "Música · Desconexión automática",
+                    "El bot salió del canal de voz tras **5 minutos** sin canciones en cola.",
                     discord.Color.red(),
-                    self.bot.user
                 )
         except asyncio.CancelledError:
             pass
@@ -210,7 +294,23 @@ class Music(commands.Cog):
             return None
 
         channel = author.voice.channel
-        return await channel.connect(self_deaf=True)
+        try:
+            return await channel.connect(self_deaf=True)
+        except asyncio.TimeoutError:
+            # A veces la conexión de voz falla por un bache momentáneo de red.
+            # Reintentamos una vez antes de darnos por vencidos.
+            try:
+                return await channel.connect(self_deaf=True)
+            except asyncio.TimeoutError:
+                msg = (
+                    "No pude conectarme al canal de voz (tardó demasiado en responder). "
+                    "Puede ser un problema momentáneo de conexión — intenta el comando de nuevo en un momento."
+                )
+                if interaction.response.is_done():
+                    await interaction.followup.send(msg, ephemeral=True)
+                else:
+                    await interaction.response.send_message(msg, ephemeral=True)
+                return None
 
     @app_commands.command(name="join", description="Conecta el bot al canal de voz del usuario")
     async def join(self, interaction: discord.Interaction):
@@ -227,10 +327,10 @@ class Music(commands.Cog):
         if voice_client is not None:
             await LoggingService.log_action(
                 self.bot, interaction.guild,
-                "Música: Bot Conectado",
-                f"El bot se ha unido al canal de voz: **{voice_client.channel.name}**",
+                "Música · Conexión al canal",
+                f"Canal de voz: **{voice_client.channel.name}**",
                 discord.Color.green(),
-                interaction.user
+                actor=interaction.user,
             )
             await interaction.response.send_message(f"Conectado a {voice_client.channel.name}.")
 
@@ -243,14 +343,17 @@ class Music(commands.Cog):
 
         channel_name = interaction.guild.voice_client.channel.name
         await interaction.guild.voice_client.disconnect()
+        # Limpia los archivos de audio pendientes en la cola antes de vaciarla
+        for song in self._get_queue(interaction.guild.id):
+            self._cleanup_file(song.get("file_path"))
         self.queues.pop(interaction.guild.id, None)
         self._cancel_disconnect_task(interaction.guild.id)
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Música: Bot Desconectado",
-            f"El bot ha dejado el canal de voz: **{channel_name}**",
+            "Música · Desconexión",
+            f"Canal de voz: **{channel_name}**",
             discord.Color.red(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message("Me he desconectado del canal de voz.")
 
@@ -259,13 +362,14 @@ class Music(commands.Cog):
     async def play(self, interaction: discord.Interaction, *, search: str):
         """
         Slash command: /play [search]
-        Busca la canción en YouTube o URL y la encola.
+        Fase 1: resuelve título/URL (rápido) y avisa al usuario.
+        Fase 2: descarga el audio a un archivo temporal y lo encola.
         """
         if interaction.guild is None:
             await interaction.response.send_message("Este comando solo funciona en servidores.", ephemeral=True)
             return
 
-        # Diferimos la respuesta porque la búsqueda en YouTube puede tardar más de 3 segundos
+        # Diferimos la respuesta porque descargar el audio puede tardar más de 3 segundos
         await interaction.response.defer()
 
         voice_client = interaction.guild.voice_client
@@ -274,27 +378,31 @@ class Music(commands.Cog):
             if voice_client is None:
                 return
 
-        info = await self._extract_info(search)
-        if info is None:
+        metadata = await self._extract_metadata(search)
+        if metadata is None:
             await interaction.followup.send("No pude encontrar la canción solicitada.", ephemeral=True)
             return
 
-        if "url" not in info:
-            await interaction.followup.send("No se pudo obtener la URL de reproducción.", ephemeral=True)
+        download_source = metadata.get("webpage_url") or search
+        status_msg = await interaction.followup.send(
+            f"🔍 Encontré: **{metadata['title']}** — descargando…",
+            wait=True,
+        )
+
+        song = await self._download_audio(download_source, title=metadata["title"])
+        if song is None:
+            await status_msg.edit(
+                content=f"No pude descargar **{metadata['title']}**. Intenta de nuevo o usa otra URL."
+            )
             return
 
-        song = {
-            "title": info.get("title", "Canción sin título"),
-            "url": info["url"],
-            "webpage_url": info.get("webpage_url"),
-        }
         queue = self._get_queue(interaction.guild.id)
         queue.append(song)
 
         # Si había una tarea de desconexión, la cancelamos porque ya hay música
         self._cancel_disconnect_task(interaction.guild.id)
 
-        await interaction.followup.send(f"Añadido a la cola: **{song['title']}**")
+        await status_msg.edit(content=f"✅ Añadido a la cola: **{song['title']}**")
 
         if not voice_client.is_playing():
             await self._start_playback(interaction)
@@ -311,10 +419,10 @@ class Music(commands.Cog):
             voice_client.stop()
             await LoggingService.log_action(
                 self.bot, interaction.guild,
-                "Música: Canción Saltada",
-                "Se ha saltado la canción actual.",
+                "Música · Canción saltada",
+                "Se omitió la pista en reproducción.",
                 discord.Color.orange(),
-                interaction.user
+                actor=interaction.user,
             )
             await interaction.response.send_message("Canción saltada.")
         else:
@@ -341,10 +449,10 @@ class Music(commands.Cog):
         voice_client.pause()
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Música: Reproducción Pausada",
-            "Se ha pausado la música. Usa /resume para continuar.",
+            "Música · Reproducción pausada",
+            "La cola se mantiene. Usa `/resume` para continuar.",
             discord.Color.orange(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message("⏸️ Reproducción pausada. Usa `/resume` para continuar por donde quedó.")
 
@@ -363,10 +471,10 @@ class Music(commands.Cog):
         voice_client.resume()
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Música: Reproducción Reanudada",
-            "Se ha reanudado la música.",
+            "Música · Reproducción reanudada",
+            "La reproducción continúa desde donde se pausó.",
             discord.Color.green(),
-            interaction.user
+            actor=interaction.user,
         )
         await interaction.response.send_message("▶️ Reproducción reanudada.")
 
