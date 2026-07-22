@@ -1,6 +1,7 @@
 import asyncio
 import aiohttp
 import logging
+import time
 from urllib.parse import quote_plus
 
 from rapidfuzz import fuzz, process
@@ -41,6 +42,41 @@ DEFAULT_HEADERS = {
 # Estructura: { (entity_id, type): "Name" }
 _esi_cache = {}
 
+# Estado global del error-limit de ESI (compartido por todas las llamadas de
+# este módulo, no por request). ESI manda X-Esi-Error-Limit-Remain/-Reset en
+# cada respuesta; si el cupo llega a 0 responde 420 y puede escalar a un
+# bloqueo temporal de la IP si se sigue insistiendo. zKillboard no manda estos
+# headers — ahí quedan en sus valores por defecto y no afectan nada.
+_esi_error_limit_remain = 100
+_esi_error_limit_reset_at = 0.0
+
+
+def _update_esi_error_limit(headers) -> None:
+    global _esi_error_limit_remain, _esi_error_limit_reset_at
+    remain = headers.get("X-Esi-Error-Limit-Remain")
+    reset = headers.get("X-Esi-Error-Limit-Reset")
+    if remain is None or reset is None:
+        return
+    try:
+        _esi_error_limit_remain = int(remain)
+        _esi_error_limit_reset_at = time.monotonic() + int(reset)
+    except ValueError:
+        pass
+
+
+async def _wait_for_esi_error_budget() -> None:
+    """Si ESI avisó que el cupo de errores está casi agotado, esperamos a que
+    se resetee la ventana antes de mandar más requests — evita escalar hasta
+    el 420 (bloqueo temporal de IP). No afecta a zKillboard ni otras APIs."""
+    if _esi_error_limit_remain <= 3:
+        wait = _esi_error_limit_reset_at - time.monotonic()
+        if wait > 0:
+            logger.warning(
+                "ESI error-limit casi agotado (%d restantes); esperando %.1fs antes de seguir.",
+                _esi_error_limit_remain, wait,
+            )
+            await asyncio.sleep(wait)
+
 
 async def fetch_json(url: str, params: dict | None = None) -> dict | list | None:
     """
@@ -49,8 +85,19 @@ async def fetch_json(url: str, params: dict | None = None) -> dict | list | None
     Retorna None si la respuesta no es 200 (error, rate limit, etc.).
     timeout=20 evita que el bot se quede colgado esperando una API lenta.
     """
+    if url.startswith(ESI_BASE):
+        await _wait_for_esi_error_budget()
+
     async with aiohttp.ClientSession() as session:
         async with session.get(url, params=params, headers=DEFAULT_HEADERS, timeout=20) as response:
+            _update_esi_error_limit(response.headers)
+            if response.status == 420:
+                body = await response.text()
+                logger.warning(
+                    "ESI error-limited (420) — cupo de errores agotado: %s %s response=%s",
+                    url, params, body[:200],
+                )
+                return None
             if response.status != 200:
                 body = await response.text()
                 logger.warning(
@@ -70,8 +117,19 @@ async def post_json(url: str, json_body) -> dict | list | None:
     (ej. /universe/ids/, que reemplazó al extinto /search/ público de ESI).
     json_body puede ser una lista o un dict según lo que pida el endpoint.
     """
+    if url.startswith(ESI_BASE):
+        await _wait_for_esi_error_budget()
+
     async with aiohttp.ClientSession() as session:
         async with session.post(url, json=json_body, headers=DEFAULT_HEADERS, timeout=20) as response:
+            _update_esi_error_limit(response.headers)
+            if response.status == 420:
+                body = await response.text()
+                logger.warning(
+                    "ESI error-limited (420) — cupo de errores agotado: %s body=%s response=%s",
+                    url, json_body, body[:200],
+                )
+                return None
             if response.status != 200:
                 body = await response.text()
                 logger.warning(
@@ -250,14 +308,49 @@ async def fetch_market_orders(type_id: int, region_id: int, order_type: str) -> 
     order_type: "buy" para órdenes de compra, "sell" para órdenes de venta, "all" para ambas.
     Retorna una lista de órdenes o None si falla la consulta.
     Lo usa cogs/prices.py para mostrar el precio de compra/venta al usuario.
+
+    ESI pagina esta respuesta a 1000 órdenes por página (header X-Pages en la
+    página 1). Un item líquido en Jita puede tener varios miles de órdenes
+    activas — sin paginar, solo se ve una fracción y el "mejor precio"
+    mostrado puede ser incorrecto sin que haya ningún error visible. Se pide
+    la página 1, se lee X-Pages, y si hay más se piden todas en paralelo.
     """
     url = f"{ESI_BASE}/markets/{region_id}/orders/"
-    params = {
+    base_params = {
         "datasource": "tranquility",
         "order_type": order_type,
         "type_id": type_id,
     }
-    return await fetch_json(url, params=params)
+
+    async with aiohttp.ClientSession() as session:
+        async def get_page(page: int) -> tuple[list | None, int]:
+            await _wait_for_esi_error_budget()
+            params = {**base_params, "page": page}
+            async with session.get(url, params=params, headers=DEFAULT_HEADERS, timeout=20) as response:
+                _update_esi_error_limit(response.headers)
+                if response.status != 200:
+                    body = await response.text()
+                    logger.warning(
+                        "EVE API request failed: %s %s status=%s response=%s",
+                        url, params, response.status, body[:200],
+                    )
+                    return None, 1
+                data = await response.json()
+                total_pages = int(response.headers.get("X-Pages", "1"))
+                return data, total_pages
+
+        first_page, total_pages = await get_page(1)
+        if first_page is None:
+            return None
+        if total_pages <= 1:
+            return first_page
+
+        orders = list(first_page)
+        rest = await asyncio.gather(*(get_page(page) for page in range(2, total_pages + 1)))
+        for page_data, _ in rest:
+            if page_data:
+                orders.extend(page_data)
+        return orders
 
 
 async def fetch_zkill_recent(corp_id: int, limit: int = 25) -> list | None:

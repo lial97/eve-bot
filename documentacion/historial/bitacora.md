@@ -7,6 +7,553 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-21 (novena) — Resueltos los 9 hallazgos de severidad alta de la auditoría
+
+### Motivo
+
+Continuación directa de la entrada "(octava)": tras documentar los 42 hallazgos
+de la auditoría completa, el usuario pidió resolver primero **todos** los de
+severidad alta, con instrucción explícita de dejar todo detallado en esta
+bitácora a medida que se avanza. Esta entrada cubre los 7 puntos de acción que
+resuelven los 9 hallazgos alta (el bypass de permisos cuenta como 3 hallazgos —
+`/sync`, `/limpiarsync`, `/recargar` — resueltos con el mismo mecanismo).
+
+Alcance final: 22 archivos de `proyecto-luna/` tocados, ~720 líneas
+modificadas. Todo verificado con `python -m py_compile` sobre el proyecto
+completo, carga real de los 12 cogs (11 módulos + owner) sin conectar a
+Discord, y pruebas funcionales en runtime contra una base de datos SQLite
+temporal (incluida una prueba de escrituras concurrentes reales) y contra la
+API real de ESI (ver detalle de verificación en cada punto).
+
+---
+
+### 1. I/O de SQLite bloqueaba el event loop completo (`database.py` — alta)
+
+**Decisión de alcance:** el hallazgo original tenía 312 posibles puntos de
+llamada según una primera medición (regex demasiado amplia, matcheaba
+cualquier `get_*`/`add_*` del código, no solo funciones de `database.py`). Se
+remidió con precisión antes de tocar nada: **115 llamadas reales** a las 18
+funciones públicas de `database.py`, más **7 usos crudos** de `SessionLocal()`
+fuera de `database.py` (en `services/prestige_service.py`, `cogs/prestige.py`,
+`cogs/roles.py`). Se preguntó al usuario cómo abordarlo dado el tamaño real;
+eligió la conversión completa en esta misma sesión.
+
+**Mecanismo elegido:** todas las funciones de `database.py` siguen siendo
+síncronas (SQLAlchemy no tiene una versión async sin cambiar de driver); lo
+que cambia es que **todo el código que las llama ahora lo hace envuelto en
+`await asyncio.to_thread(func, ...)`**, para que la consulta corra en el pool
+de hilos de asyncio y no bloquee el hilo único del event loop mientras dura.
+
+**Cómo se hizo (para que quede reproducible si hay que repetirlo en otro
+archivo más adelante):**
+
+1. Se generó la lista exacta de líneas que llaman a las 18 funciones de
+   `database.py` fuera de `database.py`, con contexto completo de línea
+   (no solo el nombre) para poder detectar falsos positivos a mano — se
+   encontró y excluyó un caso real: un comentario en `main.py` que mencionaba
+   `init_db()` como texto, no como llamada.
+2. Reemplazo mecánico con un script Python (no `sed`/sustitución ciega):
+   para cada línea real, `FUNC(` → `await asyncio.to_thread(FUNC, `. Esto
+   funciona sin necesidad de balancear paréntesis manualmente porque
+   `asyncio.to_thread(func, /, *args, **kwargs)` reenvía tanto posicionales
+   como keyword args tal cual — el paréntesis de cierre original de la
+   llamada sigue siendo válido para el nuevo `asyncio.to_thread(...)`.
+   90 de las 94 líneas encontradas se resolvieron así automáticamente.
+3. **3 excepciones detectadas con un chequeo AST** (no con el ojo): funciones
+   *síncronas* en `cogs/admin.py` que llamaban a `database.py` — el reemplazo
+   ciego ahí habría dejado un `await` fuera de una función `async`, que es
+   `SyntaxError` en Python:
+   - `Admin._module_active()` y `Admin._get_config_channel()` pasaron a ser
+     `async def`; sus 7 llamadores (todos ya `async`) ganaron `await`. El
+     closure local `is_active()` dentro de `config_show` también pasó a ser
+     `async def` con `await` en sus 7 usos.
+   - `ModuleToggleSelect._build_options()` **no podía** pasar a async: la
+     llama `discord.ui.Select.__init__`, y los constructores de Python no
+     pueden hacer `await`. Se resolvió con un factory async:
+     `ModuleToggleView.create(bot, guild_id, timeout=...)` precalcula las
+     opciones vía `asyncio.to_thread` ANTES de construir la View/Select, que
+     ahora reciben `options` ya listo por parámetro en vez de calcularlo
+     ellos mismos. Los 3 puntos de construcción (`main.py` en el asistente de
+     bienvenida, y dos en `cogs/admin.py`) pasaron de
+     `ModuleToggleView(bot, guild_id)` a `await ModuleToggleView.create(...)`.
+4. **Los 7 `SessionLocal()` crudos** se resolvieron caso por caso, separando
+   el I/O de DB (que va a un hilo) de las llamadas a Discord que deben seguir
+   en el event loop (fetch_member, ban, LoggingService):
+   - `services/prestige_service.py`: `add_prestige`/`reset_prestige` ahora
+     delegan la escritura a helpers nuevos `_apply_prestige_change`/
+     `_apply_prestige_reset` (síncronos, corridos vía `to_thread`); el
+     baneo automático y el logging quedan fuera del hilo, en la corrutina.
+     Se agregó `PrestigeService.get_points()` (lectura simple, mismo patrón
+     que `reward_message`/`get_top_prestige`, ya síncronos y ahora llamados
+     vía `to_thread` desde `cogs/prestige.py`).
+   - `cogs/roles.py`: los dos bloques `with SessionLocal()` (registro de
+     actividad por mensaje, y el mapa de actividad del guild en el chequeo de
+     24h) se extrajeron a funciones de módulo `_touch_member_activity()` y
+     `_get_guild_activity_map()`, llamadas con `to_thread`.
+5. **`import asyncio` agregado** donde faltaba: `cogs/autorole.py`,
+   `cogs/moderation.py`, `cogs/prestige.py`, `cogs/roles.py`,
+   `cogs/welcome.py`, `services/autorole_service.py`,
+   `services/logging_service.py`, `services/prestige_service.py`,
+   `utils/checks.py`, `utils/command_sync.py`.
+
+**Por qué también se agregó `PRAGMA journal_mode=WAL` + `busy_timeout` en
+`database.py` (no estaba en el pedido de "alta", pero es necesario para que
+el fix de arriba no introduzca un problema nuevo):** antes de este cambio,
+todas las llamadas a la DB corrían serializadas en el único hilo del event
+loop — nunca había dos queries tocando SQLite al mismo tiempo, aunque fuera
+por accidente. Con `asyncio.to_thread`, eso deja de ser cierto: dos comandos
+pueden golpear la DB **en paralelo de verdad** por primera vez. Sin WAL,
+SQLite solo permite un escritor a la vez y falla rápido
+(`database is locked`) ante el primer conflicto real. Se agregó un listener
+`@event.listens_for(engine, "connect")` que aplica `PRAGMA journal_mode=WAL`
++ `PRAGMA busy_timeout=5000` (5s) a cada conexión nueva.
+
+**Verificación (todo ejecutado, no solo revisado a ojo):**
+1. `python -m py_compile` sobre los ~35 archivos `.py` del proyecto → sin
+   errores (esto por sí solo habría fallado si algún `await` hubiera quedado
+   en una función sin marcar `async`).
+2. Carga real de los 12 cogs (`bot.load_extension(...)` para los 11 módulos
+   activos en `modules.json` + `cogs.owner`) contra una instancia real de
+   `commands.Bot`, sin conectar a Discord → los 12 cargan sin excepciones.
+3. Prueba funcional contra una DB SQLite temporal (no la de producción):
+   `init_db`, `get_or_create_guild_config`, `update_guild_config`,
+   `is_module_enabled`, `toggle_guild_module`, todos vía `asyncio.to_thread`
+   → resultados correctos. Confirmado `PRAGMA journal_mode` = `wal` y
+   `busy_timeout` = `5000` aplicados de verdad en la conexión.
+4. **Prueba de concurrencia real:** 20 `update_guild_config` lanzados en
+   paralelo con `asyncio.gather` contra el mismo guild → las 20 escrituras
+   se completaron sin ningún `database is locked`, y el valor final quedó
+   consistente (la última escritura en aplicarse ganó, como se espera de
+   SQLite con WAL — no hubo corrupción ni excepción).
+5. `ModuleToggleView.create(bot=None, guild_id=..., timeout=900)` probado en
+   runtime contra la DB temporal → devuelve una View con las 11 opciones de
+   módulo correctas (mismo resultado que el código viejo, pero sin bloquear).
+
+---
+
+### 2. `/sync`, `/limpiarsync`, `/recargar` — bypass de permisos (alta)
+
+**Problema:** los tres solo exigían `has_permissions(administrator=True)`,
+que Discord valida contra el guild **donde se invoca** el comando, no contra
+el guild objetivo. Un admin de cualquier servidor donde esté el bot podía:
+`/sync` sin `guild_id` → forzar un resync global de TODOS los servidores;
+`/sync guild_id:<id de otro servidor>` o `/limpiarsync guild_id:<id>` →
+tocar un servidor que no administra, solo conociendo su ID; `/recargar` →
+recargar un cog del proceso completo (afecta a todos los guilds a la vez,
+no tiene forma de acotarse a "mi servidor").
+
+**Fix:**
+- `/recargar`: se volvió estrictamente owner-only. Se quitaron
+  `default_permissions`/`has_permissions` y se agregó
+  `@app_commands.check(is_bot_owner)` — mismo patrón que ya usaba
+  `/broadcast` en `cogs/owner.py` (`utils/checks.py` ya traía `is_bot_owner`
+  desde antes, con el comentario "no uses solo administrator — cualquier
+  admin de un guild lo pasaría", pero no estaba conectado a ningún comando
+  de `admin.py` todavía).
+- `/sync` y `/limpiarsync`: en vez de owner-only puro (que hubiera roto el
+  caso de uso legítimo de "un admin arregla su propio servidor"), se agregó
+  el helper `_can_target_guild_sync(interaction, target_guild)`: el dueño del
+  bot (`OWNER_IDS`) puede targetear cualquier guild; un admin normal solo
+  puede targetear **su propio** servidor (`guild_id` vacío/`current`/su
+  propio ID). Se aplica como chequeo dentro del cuerpo del comando (no como
+  decorador `@app_commands.check`, porque la decisión depende del valor de
+  `guild_id`, que los checks de discord.py no reciben ya parseado). El
+  branch de `/sync` sin `guild_id` (resync global de todos los servidores)
+  ahora exige explícitamente `interaction.user.id in OWNER_IDS`.
+- `cogs/admin.py` ganó los imports `OWNER_IDS` (de `config`) e `is_bot_owner`
+  (de `utils.checks`).
+
+**Verificación:** `python -m py_compile cogs/admin.py` → sin errores. La
+lógica de `_can_target_guild_sync` no tiene efectos secundarios ni toca DB,
+se validó por lectura de código (permite dueño siempre; permite admin normal
+solo si `target_guild.id == interaction.guild.id`; deniega cualquier otro
+caso). **Pendiente de probar en Discord:** que un admin normal de un
+servidor A no pueda usar `/sync guild_id:<id de B>` ni `/recargar`, y que sí
+pueda seguir usando `/sync guild_id:current` en su propio servidor.
+
+---
+
+### 3. `/fit` bloqueaba el bot entero (alta)
+
+**Problema:** `cogs/eve_online/fit_advisor.py` usa el SDK síncrono
+`Anthropic` (no `AsyncAnthropic`) y llamaba `self.client.messages.create(...)`
+directo dentro de una corrutina. Mientras esperaba la respuesta de Claude
+(varios segundos), el event loop completo quedaba congelado — ningún
+comando, en ningún servidor, respondía durante ese tiempo.
+
+**Fix:** `await asyncio.to_thread(self.client.messages.create, model=...,
+max_tokens=..., messages=...)`. Cambio mínimo — no se tocó el manejo de
+errores existente (`except Exception: return None`, ya señalado como
+hallazgo de severidad media en la auditoría por no loguear `e`; queda fuera
+de esta ronda).
+
+**Verificación:** `python -m py_compile cogs/eve_online/fit_advisor.py` →
+sin errores. No se probó una llamada real a la API de Anthropic (requiere
+`ANTHROPIC_API_KEY`, no disponible en este entorno) — la corrección es
+estructural (mover una llamada síncrona a un hilo) y de bajo riesgo de
+regresión funcional, pero **recomendado probar `/fit` en Discord** antes de
+dar por cerrado este punto.
+
+---
+
+### 4. Rutas hardcodeadas en `music.py` (alta)
+
+**Problema:** `YTDL_OPTIONS["cookiefile"]` y la ruta al binario de `deno`
+apuntaban literalmente a `/home/alexanderlinares_dev/...` — rompía en
+cualquier máquina distinta a la de producción y filtraba el usuario del
+sistema del servidor en el repositorio.
+
+**Fix:** nuevas variables en `config.py` (sección "MÚSICA" agregada, antes
+`music.py` no leía nada de `config.py`):
+- `YTDL_COOKIEFILE = os.getenv("YTDL_COOKIEFILE")` — `None` si no está
+  configurada (yt-dlp funciona sin cookies, solo que puede fallar en IP de
+  datacenter).
+- `YTDL_DENO_PATH = os.getenv("YTDL_DENO_PATH", "deno")` — por defecto
+  confía en el `PATH` del proceso; se puede fijar a una ruta absoluta si el
+  servicio systemd no la tiene.
+
+`cogs/music.py` importa ambas y las usa en `YTDL_OPTIONS` en vez de los
+valores hardcodeados.
+
+**Acción pendiente en el servidor (importante, sin esto `/play` se rompe):**
+antes de desplegar, agregar al `.env` de producción:
+```
+YTDL_COOKIEFILE=/home/alexanderlinares_dev/eve-bot/proyecto-luna/cookies.txt
+YTDL_DENO_PATH=/home/alexanderlinares_dev/.deno/bin/deno
+```
+(son los mismos valores que estaban hardcodeados — el fix solo los mueve de
+código a configuración, no cambia el comportamiento en el servidor actual).
+
+**Verificación:** `python -m py_compile config.py cogs/music.py` → sin
+errores.
+
+---
+
+### 5. `create_task` no thread-safe en `music.py` (alta)
+
+**Problema:** el callback `after_play` de `FFmpegPCMAudio` corre en el hilo
+del `AudioPlayer` de discord.py, no en el hilo del event loop — pero llamaba
+`self.bot.loop.create_task(...)` directo. `loop.create_task()` solo es
+seguro invocarlo desde el hilo que corre el loop; llamado desde otro hilo
+puede competir con el scheduler interno del loop (riesgo real bajo uso
+concurrente: varias canciones terminando casi al mismo tiempo en distintos
+guilds, cada una con su propio hilo de FFmpeg).
+
+**Fix:** las 2 copias del callback `after_play` (en `_start_playback` y
+`_play_next` — ya señalada su duplicación como hallazgo media en la
+auditoría, no resuelta en esta ronda) cambiaron
+`self.bot.loop.create_task(coro)` por
+`asyncio.run_coroutine_threadsafe(coro, self.bot.loop)`, que sí está
+diseñado para programarse desde un hilo externo. Se actualizó también el
+comentario/docstring de `_start_playback` que documentaba la razón del
+`create_task` original (estaba desactualizado respecto al fix).
+
+**Verificación:** `python -m py_compile cogs/music.py` → sin errores. No se
+probó reproducción real (requiere conexión de voz a un servidor de Discord),
+**recomendado probar `/play` con al menos 2 canciones en cola** para
+confirmar que el avance automático a la siguiente canción sigue funcionando
+igual que antes.
+
+---
+
+### 6. Paginación de ESI faltante en `/precio` (alta)
+
+**Problema:** `utils.eve_api.fetch_market_orders()` solo pedía la página por
+defecto de `/markets/{region}/orders/`; ESI pagina esa respuesta a 1000
+órdenes por página (header `X-Pages`). Para un ítem líquido en Jita con
+miles de órdenes activas, el bot solo veía una fracción — el "mejor precio"
+mostrado por `/precio` podía ser incorrecto sin ningún error visible.
+
+**Fix:** `fetch_market_orders` ahora pide la página 1, lee `X-Pages` del
+header de respuesta, y si hay más de una página las pide todas en paralelo
+con `asyncio.gather` reutilizando la misma `aiohttp.ClientSession` (evita
+handshakes TLS repetidos). Si todo cabe en una página (caso común), el
+comportamiento es idéntico al anterior — no hay overhead extra.
+
+**Verificación (contra la API real de ESI, no simulada):**
+1. `python -m py_compile utils/eve_api.py` → sin errores.
+2. Llamada real a `fetch_market_orders(34, 10000002, "sell")` (Tritanium,
+   The Forge) → 108 órdenes devueltas correctamente (caso de una sola
+   página, confirma que no se rompió el camino común).
+3. Probado también con Skill Injector y Tritanium buy — todos los casos
+   probados cayeron en una sola página (ninguno tenía de hecho más de 1000
+   órdenes activas en el momento de la prueba), así que el camino
+   multi-página no se ejecutó en runtime en esta sesión — la lógica de
+   paginación se verificó por lectura de código contra la documentación
+   oficial de ESI (header `X-Pages`, parámetro `page`), pero queda
+   **pendiente confirmar con un ítem que sí tenga miles de órdenes activas**
+   (ej. en un momento de alta actividad de mercado) si se quiere una prueba
+   end-to-end del camino multi-página.
+
+---
+
+### 7. Rate-limit de ESI sin manejar en `zkill.py` (alta)
+
+**Problema:** `send_kill_embed` dispara hasta 5 llamadas ESI secuenciales
+por killmail (personaje, corp, alianza, nave, sistema vía `get_esi_name`).
+`utils.eve_api.fetch_json`/`post_json` no leían los headers
+`X-Esi-Error-Limit-Remain`/`-Reset` de ESI ni manejaban el status 420
+("error limited"). En una batalla grande con muchas kills simultáneas, esto
+podía disparar decenas de llamadas por segundo sin ningún freno, con riesgo
+real de que ESI bloquee temporalmente la IP del servidor.
+
+**Fix:** estado global nuevo en `utils/eve_api.py`
+(`_esi_error_limit_remain`, `_esi_error_limit_reset_at`), actualizado en
+cada respuesta de ESI vía `_update_esi_error_limit(headers)`. Antes de cada
+request a `ESI_BASE` (`fetch_json`, `post_json`, y cada página de
+`fetch_market_orders`), `_wait_for_esi_error_budget()` revisa si el cupo de
+errores está casi agotado (≤3 restantes) y, si es así, espera hasta que
+ESI indique que se resetea la ventana antes de seguir — en vez de seguir
+insistiendo hasta el 420. Si de todas formas llega un 420, se loguea como
+warning distinguible ("ESI error-limited") y se retorna `None` igual que
+cualquier otro fallo. No afecta a zKillboard (esas respuestas no traen estos
+headers; el código no falla si faltan, simplemente no actualiza el estado).
+
+**Verificación (contra ESI real):**
+1. `python -m py_compile utils/eve_api.py` → sin errores.
+2. `get_esi_name(30000142, "system")` en vivo → devuelve "Jita" 
+   correctamente, y se confirmó que `_esi_error_limit_reset_at` pasó de
+   `0.0` a un valor real (`time.monotonic() + X-Esi-Error-Limit-Reset`) tras
+   la llamada — prueba directa de que el header se está leyendo y aplicando,
+   no solo que el código no rompe.
+3. No se forzó un 420 real (requeriría agotar el cupo real de la API,
+   arriesgando el rate-limit real de ESI sin necesidad) — el manejo del
+   status 420 se verificó por lectura de código, replicando el mismo patrón
+   ya usado para otros status no-200 en el mismo archivo.
+
+---
+
+### Archivos tocados (esta sesión completa)
+
+| Archivo | Cambio |
+|---------|--------|
+| `database.py` | 90 call sites externos + internos migrados a `asyncio.to_thread`; `PRAGMA journal_mode=WAL` + `busy_timeout=5000` vía `event.listens_for` |
+| `cogs/admin.py` | Llamadas a DB vía `to_thread`; `_module_active`/`_get_config_channel` async; `ModuleToggleView.create()` factory async; `_can_target_guild_sync`; `/recargar` owner-only; `/sync`/`/limpiarsync` restringidos a guild propio salvo dueño |
+| `cogs/moderation.py` | Llamadas a DB vía `to_thread`; `import asyncio` agregado |
+| `cogs/welcome.py` | Ídem |
+| `cogs/autorole.py` | Ídem |
+| `cogs/roles.py` | Llamadas a DB vía `to_thread`; los 2 `SessionLocal()` crudos extraídos a `_touch_member_activity`/`_get_guild_activity_map` |
+| `cogs/prestige.py` | Llamadas a `PrestigeService` vía `to_thread`; `SessionLocal` crudo reemplazado por `PrestigeService.get_points()` |
+| `cogs/social.py` | Llamadas a DB vía `to_thread` |
+| `cogs/eve_online/events_eve.py` | Ídem |
+| `cogs/eve_online/zkill.py` | Llamadas a DB vía `to_thread` |
+| `cogs/eve_online/fit_advisor.py` | Llamada a Anthropic vía `to_thread` |
+| `cogs/owner.py` | Llamada a DB vía `to_thread` |
+| `cogs/music.py` | Rutas de `cookiefile`/`deno` movidas a `config.py`; `create_task` → `run_coroutine_threadsafe` en ambos `after_play` |
+| `services/prestige_service.py` | `add_prestige`/`reset_prestige` separan I/O de DB (hilo) de I/O de Discord (event loop); nuevo `get_points()` |
+| `services/autorole_service.py` | Llamadas a DB vía `to_thread`; `import asyncio` agregado |
+| `services/automod_service.py` | Llamadas a DB vía `to_thread` |
+| `services/logging_service.py` | Llamada a DB vía `to_thread`; `import asyncio` agregado |
+| `utils/checks.py` | Llamada a DB vía `to_thread`; `import asyncio` agregado |
+| `utils/command_sync.py` | Llamada a DB vía `to_thread`; `import asyncio` agregado |
+| `utils/eve_api.py` | `fetch_market_orders` con paginación completa; tracking de error-limit de ESI en `fetch_json`/`post_json`/`fetch_market_orders` |
+| `config.py` | Nueva sección MÚSICA: `YTDL_COOKIEFILE`, `YTDL_DENO_PATH` |
+| `documentacion/historial/bitacora.md` | Esta entrada |
+
+### Verificación (resumen global)
+
+1. `python -m py_compile` sobre los ~35 `.py` del proyecto → sin errores.
+2. Los 12 cogs (11 módulos activos + `cogs.owner`) cargan correctamente
+   contra una instancia real de `commands.Bot`, sin conectar a Discord.
+3. Pruebas funcionales en runtime contra DB temporal: lecturas/escrituras
+   async, `PRAGMA` confirmados, 20 escrituras concurrentes sin
+   `database is locked`, `ModuleToggleView.create()` con datos reales.
+4. Pruebas en runtime contra ESI real: `fetch_market_orders` (single-page
+   confirmado, multi-page verificado por código), `get_esi_name` con
+   tracking de error-limit confirmado leyendo headers reales.
+5. **Pendiente de probar en Discord real (no se puede simular desde acá):**
+   `/sync`/`/limpiarsync`/`/recargar` con un usuario que NO sea el dueño del
+   bot; `/fit`; `/play` con cola de 2+ canciones; `/precio` con un ítem de
+   muy alto volumen si se quiere forzar el camino multi-página de ESI.
+
+### Estado
+
+Los 7 puntos de esta entrada (9 hallazgos alta) implementados en working
+tree de `server-oracle`, pendiente de commit/push/pull/reinicio en Oracle.
+**Antes de desplegar:** agregar `YTDL_COOKIEFILE` y `YTDL_DENO_PATH` al
+`.env` de producción (punto 4) — sin eso, `/play` se queda sin cookies ni
+ruta a `deno` y puede fallar en la IP de datacenter.
+
+Quedan pendientes los 33 hallazgos de severidad media/baja de la auditoría
+original (entrada "(octava)"), sin tocar en esta ronda.
+
+---
+
+## 2026-07-21 (octava) — Incidente `/sync` (401 + rate limit) y auditoría técnica completa (42 hallazgos)
+
+### Motivo
+
+El usuario pegó el log en vivo de `journalctl -u lunabot -f` mostrando dos
+síntomas simultáneos en producción (Oracle Cloud): el comando `/sync` no
+respondía (`CommandInvokeError: ... HTTPException: 401 Unauthorized (error
+code: 50027): Invalid Webhook Token`) y Discord aplicando rate limit
+repetido (`429 ... Retrying in 431.81 seconds`) en cada reinicio del
+proceso; además, en un servidor concreto los comandos habían dejado de
+aparecer. Pidió diagnóstico y, a continuación, actuar como auditor completo
+del proyecto: bugs, comentarios/documentación desincronizados, malas
+prácticas y redundancia, sobre **todo** el código — no solo el incidente.
+
+Esta entrada cubre ambas partes: la causa raíz del incidente (con fix ya
+aplicado) y el resultado íntegro de la auditoría posterior (diagnóstico,
+sin aplicar todavía — se resuelve en próximas sesiones a partir de esta
+lista).
+
+---
+
+### Parte 1 — Incidente: `/sync` no responde + 429 persistente (RESUELTO)
+
+**Causa raíz:** `on_ready()` en `main.py` se disparaba pensando que corría
+"una sola vez" (así lo decía su propio docstring), pero discord.py dispara
+`on_ready` en **cada conexión y reconexión** del gateway (resume tras
+caída de red, restart, etc.), no solo al arrancar. Cada disparo relanzaba
+el ciclo completo: `clear_global_commands()` + `sync_guild_commands()`
+para los 7 guilds del bot. Eso agotaba rápido el rate-limit "anti-abuso"
+que Discord aplica al endpoint de bulk-overwrite de comandos cuando detecta
+muchas actualizaciones en poco tiempo — de ahí los `429` con
+`Retrying in 431.81 seconds` repetidos en cada reinicio.
+
+**Por qué `/sync` daba 401 Invalid Webhook Token:** `/sync` comparte el
+mismo bucket HTTP que el sync automático de `on_ready`. Si el bot ya
+estaba en cola de 429 por el ciclo anterior, la ejecución manual de
+`/sync` quedaba atascada esperando ese mismo cupo. El token de webhook de
+una interacción expira a los ~15 minutos; si la espera acumulada superaba
+eso, `interaction.followup.send(...)` fallaba con 401 — y como ese envío
+vivía dentro del propio bloque `except` (que también intentaba mandar un
+followup de error), la excepción se escapaba sin control y terminaba como
+`CommandInvokeError` en el log.
+
+**Por qué un servidor se quedó sin comandos:** `sync_guild_commands()`
+atrapa cualquier excepción y solo la loguea — si el sync de ese guild
+puntual caía justo en la ventana de 429, fallaba en silencio, sin ningún
+rastro visible para el admin del servidor.
+
+**Fix aplicado:**
+
+| Archivo | Cambio |
+|---------|--------|
+| `main.py` | Flag `_initial_sync_done` a nivel de módulo. `on_ready()` sigue logueando la conexión siempre, pero el bloque pesado (`clear_global_commands` + sync de todos los guilds) solo corre la primera vez; reconexiones posteriores lo omiten. |
+| `cogs/admin.py` | `import logging` agregado. El `except` de `/sync` ahora envuelve el `followup.send()` de error en su propio `try/except discord.HTTPException`, así que si el token ya expiró, se loguea en vez de propagar un `CommandInvokeError` sin control. |
+
+**Nota técnica descartada:** se consideró mover el sync a `setup_hook()`
+(que sí corre garantizado una sola vez) en vez de usar un flag en
+`on_ready`, pero `setup_hook()` corre **antes** de conectar al gateway —
+`bot.guilds` todavía estaría vacío ahí. El guard-flag en `on_ready` es el
+fix correcto para este caso.
+
+**Verificación:** `python -m py_compile main.py cogs/admin.py` → sin
+errores. **Pendiente:** desplegar y confirmar en `journalctl -u lunabot -f`
+que una reconexión del gateway (o un simple restart) ya no repite el log
+`sync final subió N comandos` para los 7 guilds — debe aparecer una sola
+vez por arranque real del proceso.
+
+**Estado:** Implementado en working tree de `server-oracle`, pendiente de
+commit/push/pull/reinicio en Oracle. Importante: este fix no revierte el
+rate-limit ya activo en el momento del incidente (eso lo controla Discord
+y expira solo) — solo evita que se repita en el futuro.
+
+---
+
+### Parte 2 — Auditoría técnica completa
+
+**Metodología:** 4 revisiones independientes en paralelo, una por área,
+cada una leyendo los archivos completos (no fragmentos): (1) núcleo e
+infraestructura, (2) administración y moderación, (3) EVE Online, (4)
+música e integraciones externas. Cubre los 34 archivos `.py` del proyecto
+(~8421 líneas). Los hallazgos de mayor severidad y los de seguridad se
+verificaron manualmente contra el código real antes de incluirse aquí
+(en particular: el bypass de permisos de `/sync`/`/limpiarsync`/`/recargar`,
+la duplicación de logs en `logging_service.py`, las rutas hardcodeadas de
+`music.py`, y la falta de `PRAGMA` en `database.py`).
+
+**Resumen:** 42 hallazgos — 9 de severidad alta, 23 media, 10 baja. Nada de
+esto se aplicó todavía; queda documentado para resolver a partir de esta
+lista, priorizando por severidad.
+
+#### 2.1 — Núcleo e infraestructura (`main.py`, `config.py`, `database.py`, `utils/command_sync.py`, `utils/checks.py`, `utils/helpers.py`)
+
+| Sev. | Ubicación | Hallazgo |
+|------|-----------|----------|
+| Alta | `database.py` (todo el módulo) | I/O de SQLite 100% síncrono llamado directo desde handlers `async` (`cogs/moderation.py:64`, `cogs/admin.py:459`, etc.) sin `run_in_executor` — cada consulta bloquea el event loop completo del bot para todos los guilds, no solo el que la disparó. |
+| Media | `database.py:15-19` | Engine sin `PRAGMA journal_mode=WAL` ni `busy_timeout` (solo `check_same_thread=False`). Con varias escrituras concurrentes (prestige, warnings, automod) puede dar `OperationalError: database is locked`. |
+| Media | `database.py:246-259` | `get_or_create_guild_config` cachea la instancia `GuildConfig` en sí (no una copia) vía `lru_cache`. Mutarla directo en vez de pasar por `update_guild_config` corrompería el caché compartido silenciosamente. Trampa de diseño, no explotada hoy. |
+| Media | `database.py:281` | `update_guild_config` invalida el caché de **todos** los guilds (`cache_clear()` global), no solo el modificado. |
+| Media | `database.py:463-489` | `add_social_subscription` hace check-then-insert sin capturar `IntegrityError`, a diferencia de `toggle_guild_module` (línea 414-425) ante la misma race. Doble invocación concurrente propaga el error crudo al usuario. |
+| Baja | `database.py:497-514` | `remove_social_subscription` usa el input del usuario tal cual en un `ilike()`; comodines SQL (`%`, `_`) sin escapar pueden matchear filas no deseadas. |
+| Media | `config.py:28,32,41,88` | `int()` sin manejo de error sobre `OWNER_ID`/`OWNER_IDS`/`OWNER_GUILD_ID`/`EVE_CORP_ID`: un valor no numérico en `.env` crashea con `ValueError` críptico en vez de un error de configuración claro. |
+| Media | `config.py:60-67` | Comentario dice que `Path.resolve()` "evita problemas si el bot corre desde otro directorio", pero si `DATABASE_PATH` es relativa, `resolve()` la resuelve contra el `cwd` actual (no `BASE_DIR`) — reintroduce el bug que el comentario dice prevenir. |
+| Baja | `main.py`, antes de `bot.start()` | Sin validación de `DISCORD_TOKEN`; si falta, el fallo ocurre dentro de discord.py/aiohttp con traceback poco claro. |
+| Baja | `utils/command_sync.py` (múltiples líneas) | Logging `[sync-debug]` a nivel `INFO` permanentemente activo — ruido significativo en cada sync. Debería ser `logger.debug`. |
+| Baja | `database.py:617-644` | `except Exception: pass` silencioso en migraciones de `init_db()`: si falla por algo distinto a "columna ya existe" (DB bloqueada, permisos, disco lleno), el error desaparece sin rastro. |
+| Baja | `utils/helpers.py:61` | Docstring de `describe_order_count` apunta a `cogs/prices.py`; el archivo real es `cogs/eve_online/prices.py` desde que se movió a subcarpeta. |
+
+#### 2.2 — Administración y moderación (`cogs/admin.py`, `cogs/moderation.py`, `cogs/roles.py`, `cogs/welcome.py`, `cogs/autorole.py`, `services/autorole_service.py`, `services/automod_service.py`, `services/logging_service.py`)
+
+| Sev. | Ubicación | Hallazgo |
+|------|-----------|----------|
+| **Alta** | `cogs/admin.py:655-723` (`/sync`, `/limpiarsync`) | Solo exigen `has_permissions(administrator=True)`, que valida contra el guild **donde se invoca**, no el guild objetivo. `utils/checks.py:26-39` ya define `is_bot_owner` justo para este caso ("no uses solo administrator — cualquier admin de un guild lo pasaría") pero no se usa aquí. Un admin de cualquier servidor pequeño puede forzar un resync global de todos los servidores o tocar un guild ajeno por ID. |
+| Media-Alta | `cogs/admin.py:624-653` (`/recargar`) | Mismo patrón: `reload_extension`/`load_extension` afecta al proceso completo (todos los guilds) pero solo exige `administrator=True` local en vez de `is_bot_owner`. |
+| Media | `services/logging_service.py:110-118` | **Bug confirmado y verificado:** si `admin=True` y `admin_logs_channel` no está configurado, `get_and_send(None)` devuelve `False` de inmediato y las dos condiciones siguientes evalúan ambas a verdadero — el mismo log se publica dos veces en `mod_logs`. Afecta al caso más común (servidor que solo configuró `mod_logs_channel`). |
+| Media | `cogs/moderation.py:252-253` | Comentario ("solo logueamos en admin_logs para no saturar mod_logs") desincronizado con el bug anterior: sin `admin_logs_channel`, el aviso también termina en `mod_logs`, y duplicado. |
+| Media | `cogs/admin.py:404-405, 1178-1282` | Docstring de la clase `Admin` documenta comandos de prefijo (`!modulos`, `!recargar`, etc.) que no existen en ningún `@commands.command` del repo. `_show_config`, `_set_setting`, `_set_module` (~110 líneas) nunca se invocan. |
+| Media | `cogs/admin.py:85-196` | `ChannelTypeSelect`/`ChannelSelect`/`ChannelSelectView` nunca se instancian (`/config channel` usa autocompletado, no este flujo). Duplica su propio `key_map` (158-167) en vez de `CHANNEL_TYPE_CONFIG` (33-42). |
+| Media | `cogs/admin.py:1215-1223` | `_set_setting.channel_keys` es una **tercera** copia del mapeo tipo-de-canal → columna, y ya le falta `"social"` — evidencia del drift por mantener 3 diccionarios equivalentes. |
+| Media | `cogs/moderation.py:444-565` (kick/ban/softban/timeout) | Los mismos 3 checks de jerarquía (vs. invocador, vs. bot, permiso del bot) están copy-pasteados 4 veces en vez de un helper común. |
+| Baja | `cogs/moderation.py:586-618` (`purge`, `slowmode`) | Sin verificar permiso propio del bot ni try/except; si falla, la interacción diferida queda sin respuesta visible. Sin límites de rango en `amount`/`seconds`. |
+| Baja | `cogs/welcome.py:79` | `canal.send(mensaje)` sin `allowed_mentions`: un admin que configure `@everyone`/`@here` literal en el mensaje de bienvenida produce mass-ping en cada ingreso. |
+
+#### 2.3 — EVE Online (`cogs/eve_online/zkill.py`, `prices.py`, `fit_advisor.py`, `events_eve.py`, `utils/eve_api.py`)
+
+| Sev. | Ubicación | Hallazgo |
+|------|-----------|----------|
+| **Alta** | `cogs/eve_online/fit_advisor.py:62` | `self.client.messages.create(...)` usa el SDK **síncrono** de Anthropic (no `AsyncAnthropic`) dentro de una corrutina, sin `run_in_executor`/`to_thread`. Cada `/fit` bloquea el event loop completo del bot (todos los guilds) mientras espera la respuesta de Claude. |
+| **Alta** | `cogs/eve_online/prices.py:116-117`, `utils/eve_api.py:245-260` | Sin paginación de `/markets/{region}/orders/` de ESI (pagina a 1000 órdenes, header `X-Pages`). Para un ítem líquido en Jita con miles de órdenes, el bot solo ve una fracción — el "mejor precio" mostrado puede ser incorrecto sin ningún error visible. |
+| **Alta** | `cogs/eve_online/zkill.py:240-247`, `utils/eve_api.py` | `send_kill_embed` dispara hasta 5 llamadas ESI secuenciales por killmail; `fetch_json` no lee `X-Esi-Error-Limit-Remain`/`-Reset` ni aplica backoff ante 420 (solo warning + `None`, sin cachear el fallo). En una batalla grande, riesgo real de bloqueo temporal de IP por parte de ESI. |
+| Media | `cogs/eve_online/zkill.py:219-229` | Bug de lógica: si una killmail matchea tanto un loss como un kill de la watchlist (dos entidades del mismo guild), `any_loss and not zkill_show_losses` corta la notificación completa aunque el match de tipo kill debería mostrarse igual. |
+| Media | `cogs/eve_online/zkill.py:274` | Footer del embed dice "zKillboard Websocket"; el mecanismo real es el polling R2Z2 (el websocket fue abandonado, según los propios comentarios del archivo en líneas 17-31 y 54-57). Confunde a usuarios y a quien mantenga el código. |
+| Baja | `utils/eve_api.py:22, 263-272` | `fetch_zkill_recent` con docstring falsa ("lo usa zkill.py con APScheduler" — no existe APScheduler en el proyecto); código muerto, igual que `ZKILL_WS_URL`. |
+| Media | `utils/eve_api.py:52-53,73-74`, `events_eve.py:108` | `fetch_json`/`post_json`/`fetch_feed` abren una `aiohttp.ClientSession` nueva por request en vez de reutilizar conexiones; patrón triplicado, y `zkill.py`/`events_eve.py` reimplementan su propio fetch en vez de reusar `utils/eve_api.py`. |
+| Media | `cogs/eve_online/events_eve.py:88` | `sorted(...)` mezcla fechas tz-aware (parseadas con `%z`) con el fallback naive `datetime.utcnow()` — puede lanzar `TypeError` y matar el ciclo del `tasks.loop` silenciosamente. |
+| Baja | `cogs/eve_online/zkill.py:88-141` | Un JSON corrupto en el body cae al mismo `except Exception` genérico que un error de red, aplicando el mismo backoff (hasta 300s) sin distinguir "red" de "parseo" — puede pausar el consumo de killmails nuevas varios minutos. |
+| Baja | `cogs/eve_online/prices.py:116-117` | Fetch de compra/venta secuencial (`await` uno tras otro) en vez de `asyncio.gather` — duplica la latencia percibida. |
+| Baja | `cogs/eve_online/fit_advisor.py:73-75` | `except Exception: pass` sin el logging que el propio comentario del archivo pide ("en producción se recomienda loguear el error"); `logging` ni siquiera está importado ahí. |
+
+#### 2.4 — Música e integraciones externas (`cogs/music.py`, `prestige.py`, `donate.py`, `social.py`, `timestamps.py`, `lunaGG.py`, `owner.py`, `services/prestige_service.py`, `utils/kick_api.py`, `pubg_api.py`, `riot_api.py`, `twitch_api.py`, `youtube_rss.py`)
+
+| Sev. | Ubicación | Hallazgo |
+|------|-----------|----------|
+| **Alta** | `cogs/music.py:41` | `cookiefile` y la ruta al binario de `deno` hardcodeadas a `/home/alexanderlinares_dev/...` — en vez de `os.getenv(...)` como el resto de `config.py`. Rompe portabilidad y filtra el usuario del sistema de producción en el repo. |
+| **Alta** | `cogs/music.py:175, 219-221` | El callback `after_play` de `FFmpegPCMAudio` corre en el hilo del reproductor de audio, no el del event loop, pero llama a `self.bot.loop.create_task()` directo (no thread-safe). Debería ser `asyncio.run_coroutine_threadsafe`. |
+| Media | `cogs/music.py:151-233` | `_start_playback` y `_play_next` duplican casi línea por línea el mismo callback/envío de mensajes — ya divergieron (uno pasa `actor=`, el otro no). |
+| Media | `cogs/music.py:399` | Sin límite de tamaño de cola ni de descargas — un usuario puede saturar disco encolando `/play` en bucle. |
+| Media | `services/prestige_service.py:41,46` | `add_prestige` resuelve el mismo `member` dos veces (llamada extra a la API) y usa `except: member = None` desnudo, ocultando cualquier error. |
+| Media | `services/prestige_service.py:82` | `except discord.Forbidden: pass` al fallar el baneo automático, sin log ni aviso — a diferencia del resto del archivo, que sí usa `LoggingService`. |
+| Media | `utils/kick_api.py`, `twitch_api.py`, `riot_api.py`, `pubg_api.py` | Redundancia confirmada: patrón OAuth client-credentials (`_ensure_token`, `_token`/`_token_expires_at`, clase `*APIError`) duplicado 1:1 entre Kick y Twitch; helper `_get()` y traducción de status HTTP duplicados entre Riot y PUBG. Un módulo base compartido eliminaría ~4 copias de la misma lógica. |
+| Baja | `cogs/music.py:299` | `_connect_voice` solo reintenta ante `TimeoutError`, no ante `discord.ClientException` por conexión duplicada. |
+| Baja | `cogs/prestige.py:85` | `/prestigioup` sin tope superior de puntos (solo valida `> 0`). |
+
+---
+
+### Archivos tocados (esta sesión)
+
+| Archivo | Cambio |
+|---------|--------|
+| `main.py` | Fix del incidente: flag `_initial_sync_done` para que `on_ready` no relance el sync completo en cada reconexión |
+| `cogs/admin.py` | Fix del incidente: `import logging`; `/sync` no propaga excepción si el followup falla por token expirado |
+| `documentacion/historial/bitacora.md` | Esta entrada |
+
+### Verificación
+
+1. `python -m py_compile main.py cogs/admin.py` → sin errores (fix del incidente).
+2. Los hallazgos de mayor severidad y los de seguridad de la auditoría (bypass de permisos en `/sync`/`/recargar`, duplicación de logs, rutas hardcodeadas, falta de `PRAGMA` en SQLite) se releyeron manualmente contra el código real antes de documentarlos aquí — no son solo lo que reportaron los sub-agentes de la auditoría sin verificar.
+3. **Pendiente:** todo lo de la Parte 2 sigue sin aplicarse. Próxima sesión: priorizar por severidad (empezar por los 9 hallazgos de severidad alta) y resolver de a poco, actualizando esta bitácora en cada tanda.
+
+### Estado
+
+Parte 1 (incidente): implementado, pendiente de commit/push/pull/reinicio en Oracle.
+Parte 2 (auditoría): diagnóstico completo y documentado, **nada aplicado todavía** — queda como checklist para las próximas sesiones de trabajo.
+
+---
+
 ## 2026-07-21 (séptima) — `format_isk` abrevia M/B + fix `pyproject.toml` sin `rapidfuzz`
 
 ### Motivo

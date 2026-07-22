@@ -196,13 +196,13 @@ class Social(commands.GroupCog, group_name="social"):
     @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def status(self, interaction: discord.Interaction):
-        config = get_or_create_guild_config(interaction.guild.id)
-        enabled = is_module_enabled(interaction.guild.id, "social")
+        config = await asyncio.to_thread(get_or_create_guild_config, interaction.guild.id)
+        enabled = await asyncio.to_thread(is_module_enabled, interaction.guild.id, "social")
         ch = f"<#{config.social_channel}>" if config.social_channel else "No configurado"
         role = safe_role_mention(interaction.guild.id, config.social_role) if config.social_role else "No configurado"
-        n_tw = count_social_subscriptions(interaction.guild.id, "twitch")
-        n_yt = count_social_subscriptions(interaction.guild.id, "youtube")
-        n_kk = count_social_subscriptions(interaction.guild.id, "kick")
+        n_tw = await asyncio.to_thread(count_social_subscriptions, interaction.guild.id, "twitch")
+        n_yt = await asyncio.to_thread(count_social_subscriptions, interaction.guild.id, "youtube")
+        n_kk = await asyncio.to_thread(count_social_subscriptions, interaction.guild.id, "kick")
         embed = discord.Embed(
             title="Módulo social",
             color=discord.Color.blurple(),
@@ -270,7 +270,7 @@ class Social(commands.GroupCog, group_name="social"):
 
         external_id, display_name, login_or_slug, seed_event_ids = result
 
-        item, status = add_social_subscription(
+        item, status = await asyncio.to_thread(add_social_subscription, 
             interaction.guild.id,
             platform,
             external_id,
@@ -290,7 +290,7 @@ class Social(commands.GroupCog, group_name="social"):
             )
 
         for event_id in seed_event_ids:
-            mark_social_seen(interaction.guild.id, platform, event_id)
+            await asyncio.to_thread(mark_social_seen, interaction.guild.id, platform, event_id)
 
         tpl_note = (
             f"Plantilla: `{item.custom_message}`"
@@ -350,7 +350,7 @@ class Social(commands.GroupCog, group_name="social"):
             if cid:
                 lookup = cid
 
-        ok = remove_social_subscription(interaction.guild.id, platform, lookup)
+        ok = await asyncio.to_thread(remove_social_subscription, interaction.guild.id, platform, lookup)
         if ok:
             await interaction.followup.send(
                 f"Suscripción de {PLATFORM_LABELS[platform]} eliminada.",
@@ -380,7 +380,7 @@ class Social(commands.GroupCog, group_name="social"):
         plataforma: app_commands.Choice[str] | None = None,
     ):
         plat_filter = None if plataforma is None or plataforma.value == "all" else plataforma.value
-        items = get_social_subscriptions(interaction.guild.id, plat_filter)
+        items = await asyncio.to_thread(get_social_subscriptions, interaction.guild.id, plat_filter)
         if not items:
             return await interaction.response.send_message(
                 "No hay canales vigilados. Usa `/social media add`.",
@@ -484,7 +484,7 @@ class Social(commands.GroupCog, group_name="social"):
     async def _poll_twitch(self):
         if not twitch_api.twitch_configured():
             return
-        subs = get_social_subscriptions(platform="twitch")
+        subs = await asyncio.to_thread(get_social_subscriptions, platform="twitch")
         if not subs:
             return
 
@@ -521,7 +521,7 @@ class Social(commands.GroupCog, group_name="social"):
     async def _poll_kick(self):
         if not kick_api.kick_configured():
             return
-        subs = get_social_subscriptions(platform="kick")
+        subs = await asyncio.to_thread(get_social_subscriptions, platform="kick")
         if not subs:
             return
 
@@ -554,7 +554,7 @@ class Social(commands.GroupCog, group_name="social"):
                 )
 
     async def _poll_youtube(self):
-        subs = get_social_subscriptions(platform="youtube")
+        subs = await asyncio.to_thread(get_social_subscriptions, platform="youtube")
         if not subs:
             return
 
@@ -592,11 +592,11 @@ class Social(commands.GroupCog, group_name="social"):
     ) -> None:
         guild_id = sub.guild_id
         platform = sub.platform
-        if not is_module_enabled(guild_id, "social"):
+        if not await asyncio.to_thread(is_module_enabled, guild_id, "social"):
             return
-        if is_social_seen(guild_id, platform, event_id):
+        if await asyncio.to_thread(is_social_seen, guild_id, platform, event_id):
             return
-        config = get_or_create_guild_config(guild_id)
+        config = await asyncio.to_thread(get_or_create_guild_config, guild_id)
         if not config.social_channel:
             return
         guild = self.bot.get_guild(guild_id)
@@ -628,7 +628,7 @@ class Social(commands.GroupCog, group_name="social"):
                 kwargs["content"] = content
             # Si hay mención de rol, no silenciar notificaciones
             await channel.send(**kwargs)
-            mark_social_seen(guild_id, platform, event_id)
+            await asyncio.to_thread(mark_social_seen, guild_id, platform, event_id)
         except discord.Forbidden:
             logger.warning(
                 "Sin permiso para enviar alertas social en guild=%s channel=%s",

@@ -120,7 +120,7 @@ class Owner(commands.Cog):
 
         for guild in list(self.bot.guilds):
             try:
-                config = get_or_create_guild_config(guild.id)
+                config = await asyncio.to_thread(get_or_create_guild_config, guild.id)
                 channel_id = config.announcements_channel
                 if not channel_id:
                     failed.append(f"{guild.name}: sin canal de anuncios")

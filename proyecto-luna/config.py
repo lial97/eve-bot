@@ -109,6 +109,22 @@ PUBG_API_KEY = os.getenv("PUBG_API_KEY")
 PAYPAL_DONATE_URL = os.getenv("PAYPAL_DONATE_URL", "https://paypal.me/TU_LINK_AQUI")
 
 # ----------------------------------------------------------------
+#  MÚSICA (módulo music: YouTube vía yt-dlp)
+# ----------------------------------------------------------------
+
+# Cookies de una cuenta de YouTube dedicada — necesarias en servidores con IP de
+# datacenter (ej. Oracle Cloud), donde YouTube exige "Sign in to confirm you're
+# not a bot" sin sesión. Ruta absoluta al archivo cookies.txt exportado; None
+# (sin configurar) deja que yt-dlp intente sin cookies.
+YTDL_COOKIEFILE = os.getenv("YTDL_COOKIEFILE")
+
+# Ruta al binario de "deno" (runtime de JS que yt-dlp usa para resolver el
+# challenge de YouTube). Default "deno": confía en que esté en el PATH del
+# proceso. Si el bot corre como servicio systemd sin ~/.deno/bin en su PATH,
+# fijar YTDL_DENO_PATH a la ruta absoluta (ej. /home/usuario/.deno/bin/deno).
+YTDL_DENO_PATH = os.getenv("YTDL_DENO_PATH", "deno")
+
+# ----------------------------------------------------------------
 #  REDES SOCIALES (módulo social: Twitch / YouTube / Kick)
 # ----------------------------------------------------------------
 # Solo credenciales de apps aquí. Las cuentas a vigilar las elige cada

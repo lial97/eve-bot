@@ -1,3 +1,5 @@
+import asyncio
+
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -47,10 +49,10 @@ class Welcome(commands.Cog):
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
         """Se dispara cuando un nuevo miembro entra al servidor."""
-        if not is_module_enabled(member.guild.id, "welcome"):
+        if not await asyncio.to_thread(is_module_enabled, member.guild.id, "welcome"):
             return
 
-        config = get_or_create_guild_config(member.guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, member.guild.id)
 
         # "Activo" = hay canal configurado. Ya no usamos welcome_enabled:
         # el módulo se controla con /togglemodulo; el canal decide si hay
@@ -87,7 +89,7 @@ class Welcome(commands.Cog):
     @app_commands.describe(mensaje="El mensaje de bienvenida (usa {user}, {server}, etc.)")
     @app_commands.default_permissions(administrator=True)
     async def set_message(self, interaction: discord.Interaction, mensaje: str):
-        update_guild_config(interaction.guild.id, welcome_message=mensaje)
+        await asyncio.to_thread(update_guild_config, interaction.guild.id, welcome_message=mensaje)
         await LoggingService.log_action(
             self.bot, interaction.guild,
             "Bienvenida · Mensaje actualizado",
@@ -101,7 +103,7 @@ class Welcome(commands.Cog):
     @app_commands.describe(canal="El canal de texto de destino")
     @app_commands.default_permissions(administrator=True)
     async def set_channel(self, interaction: discord.Interaction, canal: discord.TextChannel):
-        update_guild_config(interaction.guild.id, welcome_channel=canal.id)
+        await asyncio.to_thread(update_guild_config, interaction.guild.id, welcome_channel=canal.id)
         await LoggingService.log_action(
             self.bot, interaction.guild,
             "Bienvenida · Canal configurado",
@@ -114,7 +116,7 @@ class Welcome(commands.Cog):
     @welcome_group.command(name="status", description="Muestra la configuración actual de bienvenida")
     @app_commands.default_permissions(administrator=True)
     async def status(self, interaction: discord.Interaction):
-        config = get_or_create_guild_config(interaction.guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, interaction.guild.id)
         canal = f"<#{config.welcome_channel}>" if config.welcome_channel else "No configurado"
         estado = "Listo para enviar" if config.welcome_channel else "Falta configurar un canal"
         mensaje = config.welcome_message or DEFAULT_WELCOME_MESSAGE
@@ -132,7 +134,7 @@ class Welcome(commands.Cog):
     async def reset(self, interaction: discord.Interaction):
         # Limpia canal y mensaje: sin canal no se envían bienvenidas
         # (equivalente práctico a "desactivar" sin el flag welcome_enabled).
-        update_guild_config(interaction.guild.id, welcome_message=None, welcome_channel=None)
+        await asyncio.to_thread(update_guild_config, interaction.guild.id, welcome_message=None, welcome_channel=None)
         await LoggingService.log_action(
             self.bot, interaction.guild,
             "Bienvenida · Configuración restaurada",
@@ -149,7 +151,7 @@ class Welcome(commands.Cog):
     @welcome_group.command(name="preview", description="Muestra una vista previa del mensaje de bienvenida")
     @app_commands.default_permissions(administrator=True)
     async def preview(self, interaction: discord.Interaction):
-        config = get_or_create_guild_config(interaction.guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, interaction.guild.id)
         raw_message = config.welcome_message or DEFAULT_WELCOME_MESSAGE
         mensaje = self.format_welcome_message(raw_message, interaction.user)
         

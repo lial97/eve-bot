@@ -35,6 +35,16 @@ intents.message_content = True
 # activa ningún prefijo de texto (no hay comandos con "!").
 bot = commands.Bot(command_prefix=commands.when_mentioned, intents=intents)
 
+# on_ready se dispara cada vez que el gateway conecta o RECONECTA (resume tras
+# una caída de red, restart, etc.), no solo la primera vez pese a lo que sugiere
+# su nombre. Sin este guard, cada reconexión relanzaba el sync completo (borrar
+# comandos globales + re-sincronizar TODOS los guilds), lo que agotaba el
+# rate-limit de Discord para el endpoint de bulk-overwrite de comandos y
+# terminaba bloqueando /sync durante minutos (a veces más de los 15 min que
+# dura vivo el token del webhook de la interacción, causando 401 Invalid
+# Webhook Token en el followup).
+_initial_sync_done = False
+
 
 @bot.tree.error
 async def on_app_command_error(interaction: discord.Interaction, error: discord.app_commands.AppCommandError):
@@ -56,8 +66,21 @@ async def on_app_command_error(interaction: discord.Interaction, error: discord.
 
 @bot.event
 async def on_ready():
-    """Se ejecuta una sola vez cuando el bot se conecta a Discord."""
+    """OJO: discord.py dispara este evento en cada conexión Y reconexión del
+    gateway (resume tras caída de red, restart, etc.), no una sola vez por
+    ejecución del proceso. El sync completo (borrar comandos globales +
+    re-sincronizar todos los guilds) solo debe correr la primera vez; usar
+    _initial_sync_done evita relanzarlo en cada reconexión y agotar el
+    rate-limit de Discord para comandos.
+    """
+    global _initial_sync_done
     logging.info("Bot conectado como %s", bot.user)
+
+    if _initial_sync_done:
+        logging.info("on_ready se disparó de nuevo (reconexión); se omite el resync completo de comandos.")
+        return
+    _initial_sync_done = True
+
     try:
         # Los comandos viven solo en memoria (árbol global local). En Discord NO
         # deben existir comandos globales: si los hay, aparecen en TODOS los
@@ -112,7 +135,7 @@ async def send_module_setup_wizard(guild: discord.Guild) -> None:
     el canal de sistema del servidor o, en su defecto, el primer canal de
     texto donde el bot pueda escribir.
     """
-    view = ModuleToggleView(bot, guild.id)
+    view = await ModuleToggleView.create(bot, guild.id)
     if not view.children[0].options:
         return  # no hay módulos habilitados globalmente en modules.json
 
@@ -156,7 +179,7 @@ async def main():
 
     # Crea las tablas en SQLite si no existen todavía.
     # Si la DB ya existe, init_db() no la sobreescribe.
-    init_db()
+    await asyncio.to_thread(init_db)
 
     # modules.json define qué módulos están activos sin tocar el código.
     # Ruta absoluta: funciona sin importar desde qué directorio se ejecute el bot.

@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta
 
 import discord
@@ -8,6 +9,41 @@ from config import INACTIVITY_DAYS
 from database import MemberActivity, get_or_create_guild_config, SessionLocal, is_module_enabled
 from services.logging_service import LoggingService
 from utils.checks import check_module_enabled
+
+
+def _touch_member_activity(guild_id: int, user_id: int) -> None:
+    """Actualiza (o crea) el registro de última actividad. Síncrona a propósito:
+    el caller la ejecuta en un hilo aparte con asyncio.to_thread (SQLAlchemy/SQLite
+    son bloqueantes)."""
+    with SessionLocal() as session:
+        activity = (
+            session.query(MemberActivity)
+            .filter_by(guild_id=guild_id, user_id=user_id)
+            .first()
+        )
+        if activity is None:
+            # Primera vez que el miembro escribe: creamos su registro
+            activity = MemberActivity(
+                guild_id=guild_id,
+                user_id=user_id,
+                last_active=datetime.utcnow(),
+            )
+            session.add(activity)
+        else:
+            # Ya existe: solo actualizamos la fecha
+            activity.last_active = datetime.utcnow()
+        session.commit()
+
+
+def _get_guild_activity_map(guild_id: int) -> dict[int, datetime]:
+    """Igual que _touch_member_activity: I/O síncrono aislado para hilo aparte."""
+    with SessionLocal() as session:
+        all_activity = (
+            session.query(MemberActivity)
+            .filter(MemberActivity.guild_id == guild_id)
+            .all()
+        )
+    return {a.user_id: a.last_active for a in all_activity}
 
 
 class Roles(commands.Cog):
@@ -44,30 +80,13 @@ class Roles(commands.Cog):
         if message.author.bot or not message.guild:
             return
 
-        if not is_module_enabled(message.guild.id, "roles"):
+        if not await asyncio.to_thread(is_module_enabled, message.guild.id, "roles"):
             return
 
-        with SessionLocal() as session:
-            activity = (
-                session.query(MemberActivity)
-                .filter_by(guild_id=message.guild.id, user_id=message.author.id)
-                .first()
-            )
-            if activity is None:
-                # Primera vez que el miembro escribe: creamos su registro
-                activity = MemberActivity(
-                    guild_id=message.guild.id,
-                    user_id=message.author.id,
-                    last_active=datetime.utcnow(),
-                )
-                session.add(activity)
-            else:
-                # Ya existe: solo actualizamos la fecha
-                activity.last_active = datetime.utcnow()
-            session.commit()
+        await asyncio.to_thread(_touch_member_activity, message.guild.id, message.author.id)
 
         # Quitar el rol de Inactivo al instante si el miembro lo tenía puesto
-        config = get_or_create_guild_config(message.guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, message.guild.id)
         if config.role_inactive is None:
             return
 
@@ -101,10 +120,10 @@ class Roles(commands.Cog):
         threshold = datetime.utcnow() - timedelta(days=INACTIVITY_DAYS)
 
         for guild in self.bot.guilds:
-            if not is_module_enabled(guild.id, "roles"):
+            if not await asyncio.to_thread(is_module_enabled, guild.id, "roles"):
                 continue
 
-            config = get_or_create_guild_config(guild.id)
+            config = await asyncio.to_thread(get_or_create_guild_config, guild.id)
             if config.role_inactive is None:
                 continue
 
@@ -113,15 +132,7 @@ class Roles(commands.Cog):
                 continue
 
             # Obtener toda la actividad del guild de una sola vez para evitar miles de queries
-            with SessionLocal() as session:
-                all_activity = (
-                    session.query(MemberActivity)
-                    .filter(MemberActivity.guild_id == guild.id)
-                    .all()
-                )
-
-            # Mapear user_id -> last_active
-            activity_map = {a.user_id: a.last_active for a in all_activity}
+            activity_map = await asyncio.to_thread(_get_guild_activity_map, guild.id)
 
             # --- PASADA 1: asignar rol a inactivos ---
             # Solo iteramos sobre los miembros que el bot puede ver y que no son bots

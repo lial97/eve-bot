@@ -1,3 +1,5 @@
+import asyncio
+
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -58,8 +60,14 @@ class FitAdvisor(commands.Cog):
 
         prompt = self._build_prompt(ship_type, activity)
         try:
-            # Usamos la API de Mensajes moderna y el modelo Haiku 3.5 para velocidad y bajo costo
-            response = self.client.messages.create(
+            # self.client es el SDK síncrono de Anthropic (Anthropic, no
+            # AsyncAnthropic); messages.create() bloquea hasta que responde la
+            # API (varios segundos). Sin to_thread, esa espera congela el event
+            # loop completo del bot — ningún comando de ningún servidor
+            # respondería mientras tanto. Usamos la API de Mensajes moderna y
+            # el modelo Haiku 3.5 para velocidad y bajo costo.
+            response = await asyncio.to_thread(
+                self.client.messages.create,
                 model="claude-3-5-haiku-latest",
                 max_tokens=1024,
                 messages=[

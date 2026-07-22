@@ -1,10 +1,11 @@
+import asyncio
 import random
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
-from database import SessionLocal, is_module_enabled
+from database import is_module_enabled
 from utils.checks import check_module_enabled
 from services.prestige_service import PrestigeService
 
@@ -42,14 +43,15 @@ class PrestigeCog(commands.Cog):
             return
 
         # Un solo interruptor: el módulo por servidor (GuildModule).
-        if not is_module_enabled(message.guild.id, "prestige"):
+        if not await asyncio.to_thread(is_module_enabled, message.guild.id, "prestige"):
             return
 
-        PrestigeService.reward_message(
+        await asyncio.to_thread(
+            PrestigeService.reward_message,
             message.guild.id,
             message.author.id,
             interval_minutes=self.REWARD_INTERVAL_MIN,
-            amount=self.REWARD_AMOUNT
+            amount=self.REWARD_AMOUNT,
         )
 
     @app_commands.command(name="prestigiodown", description="Penaliza a un usuario y aplica prestigio negativo (solo administradores)")
@@ -127,9 +129,8 @@ class PrestigeCog(commands.Cog):
         Muestra el prestigio del usuario mencionado o del invocador si no se especifica.
         """
         target = member or interaction.user
-        with SessionLocal() as session:
-            record = PrestigeService.get_prestige_record(session, interaction.guild.id, target.id)
-            await interaction.response.send_message(f"{target.mention} tiene {record.points:.2f} puntos de prestigio.")
+        points = await asyncio.to_thread(PrestigeService.get_points, interaction.guild.id, target.id)
+        await interaction.response.send_message(f"{target.mention} tiene {points:.2f} puntos de prestigio.")
 
     @app_commands.command(name="rankprestigio", description="Muestra el ranking de prestigio top 10")
     async def rankprestigio(self, interaction: discord.Interaction):
@@ -137,7 +138,7 @@ class PrestigeCog(commands.Cog):
         Slash command: /rankprestigio
         Devuelve el top 10 de prestigio en el servidor.
         """
-        records = PrestigeService.get_top_prestige(interaction.guild.id, limit=10)
+        records = await asyncio.to_thread(PrestigeService.get_top_prestige, interaction.guild.id, limit=10)
 
         if not records:
             await interaction.response.send_message("No hay datos de prestigio todavía.", ephemeral=True)

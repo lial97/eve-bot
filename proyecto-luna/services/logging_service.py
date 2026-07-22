@@ -1,3 +1,4 @@
+import asyncio
 import time
 
 import discord
@@ -52,7 +53,7 @@ class LoggingService:
         if subject is None and member is not None:
             subject = member
 
-        config = get_or_create_guild_config(guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, guild.id)
         local_embed = embed
 
         async def get_and_send(channel_id):

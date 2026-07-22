@@ -3,7 +3,7 @@
 from datetime import datetime
 
 from functools import lru_cache
-from sqlalchemy import BigInteger, Column, DateTime, Float, Integer, String, UniqueConstraint, create_engine, text
+from sqlalchemy import BigInteger, Column, DateTime, Float, Integer, String, UniqueConstraint, create_engine, event, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import declarative_base, sessionmaker
 
@@ -11,12 +11,32 @@ from config import DATABASE_URL
 
 # create_engine conecta SQLAlchemy con el archivo SQLite definido en config.py
 # future=True activa el modo 2.0 de SQLAlchemy (más moderno y estable)
-# check_same_thread=False permite que asyncio use la misma conexión desde distintos hilos
+# check_same_thread=False permite que cada llamada vía asyncio.to_thread use su
+# propio hilo del pool de ejecutores (todas las funciones de este módulo se
+# invocan desde los cogs con `await asyncio.to_thread(...)` para no bloquear el
+# event loop; ver bitácora del 2026-07-21).
 engine = create_engine(
     DATABASE_URL,
     future=True,
     connect_args={"check_same_thread": False},
 )
+
+
+@event.listens_for(engine, "connect")
+def _set_sqlite_pragma(dbapi_connection, connection_record):
+    """SQLite por defecto solo permite UN escritor a la vez y falla rápido
+    (`database is locked`) si dos hilos intentan escribir al mismo tiempo. Antes
+    esto casi nunca importaba porque las llamadas a la DB corrían serializadas
+    en el único hilo del event loop; ahora que corren en el pool de hilos de
+    asyncio.to_thread, dos comandos pueden golpear la DB en paralelo de verdad.
+    WAL permite lectores concurrentes mientras se escribe, y busy_timeout hace
+    que un escritor en conflicto espere unos segundos y reintente en vez de
+    fallar al instante.
+    """
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.execute("PRAGMA busy_timeout=5000")
+    cursor.close()
 
 # SessionLocal es la fábrica de sesiones: cada operación a la DB abre y cierra una sesión
 # expire_on_commit=False evita que los objetos queden inútiles después de un commit

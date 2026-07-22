@@ -1,4 +1,5 @@
 # Importaciones necesarias
+import asyncio
 import logging
 import re
 from datetime import datetime, timedelta
@@ -58,10 +59,10 @@ class Moderation(commands.Cog):
         1. Aplica restricciones de cuenta nueva si aplica.
         2. Registra la entrada en los logs.
         """
-        if not is_module_enabled(member.guild.id, "moderation"):
+        if not await asyncio.to_thread(is_module_enabled, member.guild.id, "moderation"):
             return
 
-        config = get_or_create_guild_config(member.guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, member.guild.id)
         
         # 1. Restricción por cuenta nueva
         account_age = datetime.utcnow() - member.created_at.replace(tzinfo=None)
@@ -95,7 +96,7 @@ class Moderation(commands.Cog):
     @commands.Cog.listener()
     async def on_member_remove(self, member: discord.Member):
         """Registra cuando un miembro sale del servidor."""
-        if not is_module_enabled(member.guild.id, "moderation"):
+        if not await asyncio.to_thread(is_module_enabled, member.guild.id, "moderation"):
             return
 
         embed = discord.Embed(
@@ -113,7 +114,7 @@ class Moderation(commands.Cog):
         if message.author.bot or not message.guild:
             return
 
-        if not is_module_enabled(message.guild.id, "moderation"):
+        if not await asyncio.to_thread(is_module_enabled, message.guild.id, "moderation"):
             return
 
         embed = discord.Embed(
@@ -133,7 +134,7 @@ class Moderation(commands.Cog):
         if before.author.bot or not before.guild or before.content == after.content:
             return
 
-        if not is_module_enabled(before.guild.id, "moderation"):
+        if not await asyncio.to_thread(is_module_enabled, before.guild.id, "moderation"):
             return
 
         embed = discord.Embed(
@@ -157,10 +158,10 @@ class Moderation(commands.Cog):
         if message.author.bot or not message.guild:
             return
 
-        if not is_module_enabled(message.guild.id, "moderation"):
+        if not await asyncio.to_thread(is_module_enabled, message.guild.id, "moderation"):
             return
 
-        config = get_or_create_guild_config(message.guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, message.guild.id)
 
         # 1. Restricción de canal para usuarios no verificados
         if config.role_not_verified is not None and config.verification_channel is not None:
@@ -299,7 +300,7 @@ class Moderation(commands.Cog):
             await interaction.response.send_message("No tengo permiso para gestionar roles en este servidor.", ephemeral=True)
             return
 
-        config = get_or_create_guild_config(interaction.guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, interaction.guild.id)
         if config.role_verified is None:
             await interaction.response.send_message("No se ha configurado el rol de verificado.", ephemeral=True)
             return
@@ -346,7 +347,7 @@ class Moderation(commands.Cog):
             await interaction.response.send_message("No tengo permiso para gestionar roles en este servidor.", ephemeral=True)
             return
 
-        config = get_or_create_guild_config(interaction.guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, interaction.guild.id)
         if config.role_not_verified is None:
             await interaction.response.send_message("No se ha configurado el rol de no verificado.", ephemeral=True)
             return
@@ -389,7 +390,7 @@ class Moderation(commands.Cog):
         Slash command: /warn @usuario [motivo]
         Registra la advertencia en la base de datos y lo notifica en logs.
         """
-        add_warning(interaction.guild.id, member.id, interaction.user.id, reason)
+        await asyncio.to_thread(add_warning, interaction.guild.id, member.id, interaction.user.id, reason)
         
         embed = discord.Embed(
             title="Advertencia Registrada",
@@ -412,7 +413,7 @@ class Moderation(commands.Cog):
     @app_commands.checks.has_permissions(kick_members=True)
     async def warns(self, interaction: discord.Interaction, member: discord.Member):
         """Slash command: /warns @usuario"""
-        warnings = get_user_warnings(interaction.guild.id, member.id)
+        warnings = await asyncio.to_thread(get_user_warnings, interaction.guild.id, member.id)
         
         if not warnings:
             await interaction.response.send_message(f"{member.mention} no tiene advertencias registradas.", ephemeral=True)
@@ -623,7 +624,7 @@ class Moderation(commands.Cog):
     @app_commands.checks.has_permissions(administrator=True)
     async def addscam(self, interaction: discord.Interaction, item: str):
         """Agrega un item a la lista de scam (dominio o palabra)."""
-        add_to_automod_list(interaction.guild.id, "blacklist", item)
+        await asyncio.to_thread(add_to_automod_list, interaction.guild.id, "blacklist", item)
         await interaction.response.send_message(f"✅ `{item}` agregado a la lista negra de scam.", ephemeral=True)
 
     @app_commands.command(name="addpermitido", description="Agrega un dominio a la lista blanca")
@@ -631,7 +632,7 @@ class Moderation(commands.Cog):
     @app_commands.checks.has_permissions(administrator=True)
     async def addpermitido(self, interaction: discord.Interaction, dominio: str):
         """Agrega un dominio a la lista blanca."""
-        add_to_automod_list(interaction.guild.id, "whitelist", dominio)
+        await asyncio.to_thread(add_to_automod_list, interaction.guild.id, "whitelist", dominio)
         await interaction.response.send_message(f"✅ `{dominio}` agregado a la lista blanca.", ephemeral=True)
 
     @app_commands.command(name="verificarmensaje", description="Analiza un texto para ver su puntaje de AutoMod")

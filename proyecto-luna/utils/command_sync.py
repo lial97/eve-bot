@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from config import OWNER_GUILD_ID
@@ -76,7 +77,7 @@ async def sync_guild_commands(bot, guild) -> None:
         bot.tree.copy_global_to(guild=guild)
 
         for module_name, cog_names in MODULE_COG_NAMES.items():
-            if is_module_enabled(guild.id, module_name):
+            if await asyncio.to_thread(is_module_enabled, guild.id, module_name):
                 continue  # Módulo activo: sus comandos se quedan tal cual
 
             logger.info("[sync-debug] %s: módulo '%s' desactivado, buscando sus comandos...", guild.name, module_name)

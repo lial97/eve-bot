@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -7,7 +8,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from config import MODULE_EXTENSIONS
+from config import MODULE_EXTENSIONS, OWNER_IDS
+from utils.checks import is_bot_owner
 
 # Descripciones cortas para que /modulos sea autoexplicativo y para mostrar en el
 # autocompletado de /togglemodulo y /recargar (antes module_name era texto libre sin
@@ -169,7 +171,7 @@ class ChannelSelect(discord.ui.Select):
             await interaction.response.send_message("Tipo de canal inválido.", ephemeral=True)
             return
 
-        update_guild_config(interaction.guild.id, **{key_name: channel_id})
+        await asyncio.to_thread(update_guild_config, interaction.guild.id, **{key_name: channel_id})
         await LoggingService.log_action(
             self.admin_cog.bot, interaction.guild,
             "Configuración · Canal actualizado",
@@ -213,6 +215,20 @@ async def _member_is_admin(bot: commands.Bot, guild_id: int, user_id: int) -> bo
     return member.guild_permissions.administrator
 
 
+def _can_target_guild_sync(interaction: discord.Interaction, target_guild: discord.Guild) -> bool:
+    """/sync y /limpiarsync aceptan un guild_id arbitrario — sin este check, un
+    administrador de CUALQUIER servidor donde esté el bot podría re-sincronizar
+    o forzar el resync de OTRO servidor que no administra, solo adivinando o
+    conociendo su ID. has_permissions(administrator=True) únicamente valida
+    permisos en el guild donde se invoca el comando, no en el guild objetivo.
+    Solo el dueño del bot (OWNER_IDS) puede targetear un guild ajeno; un admin
+    normal solo puede apuntar a su propio servidor.
+    """
+    if interaction.user.id in OWNER_IDS:
+        return True
+    return interaction.guild is not None and target_guild.id == interaction.guild.id
+
+
 # Comandos que desaparecen del servidor si se apaga el módulo admin — se listan
 # en la advertencia de ConfirmDisableAdminView para que quede claro el costo
 # antes de confirmar. Si se agregan/quitan comandos al cog Admin, actualizar aquí.
@@ -248,7 +264,7 @@ class ConfirmDisableAdminView(discord.ui.View):
             )
             return
 
-        toggle_guild_module(self.guild_id, "admin", False)
+        await asyncio.to_thread(toggle_guild_module, self.guild_id, "admin", False)
         await interaction.response.defer()  # sync puede tardar (rate limit), ver ModuleToggleSelect.callback
 
         guild = self.bot.get_guild(self.guild_id)
@@ -275,9 +291,10 @@ class ConfirmDisableAdminView(discord.ui.View):
             )
             return
 
+        view = await ModuleToggleView.create(self.bot, self.guild_id, timeout=self.return_timeout)
         await interaction.response.edit_message(
             content="Cancelado — el módulo **admin** sigue activo.",
-            view=ModuleToggleView(self.bot, self.guild_id, timeout=self.return_timeout),
+            view=view,
         )
 
 
@@ -294,23 +311,28 @@ class ModuleToggleSelect(discord.ui.Select):
     que todo se resuelve contra `self.guild_id` en vez de la interacción.
     """
 
-    def __init__(self, bot: commands.Bot, guild_id: int):
+    def __init__(self, bot: commands.Bot, guild_id: int, options: list[discord.SelectOption]):
         self.bot = bot
         self.guild_id = guild_id
         super().__init__(
             placeholder="Selecciona un módulo para activar/desactivar...",
             min_values=1,
             max_values=1,
-            options=self._build_options(),
+            options=options,
         )
 
-    def _build_options(self) -> list[discord.SelectOption]:
+    @staticmethod
+    def _build_options(guild_id: int) -> list[discord.SelectOption]:
+        """Síncrona a propósito: discord.ui.Select.__init__ no puede hacer await,
+        así que quien construye este Select (ModuleToggleView.create) precalcula
+        las opciones vía asyncio.to_thread ANTES de instanciar. callback() también
+        la llama por to_thread al refrescar tras un toggle."""
         modules = load_modules()
         options = []
         for name, data in modules.items():
             if not data.get("enabled", False):
                 continue  # deshabilitado globalmente: no se puede alternar por servidor
-            guild_enabled = is_module_enabled(self.guild_id, name)
+            guild_enabled = is_module_enabled(guild_id, name)
             options.append(
                 discord.SelectOption(
                     label=name,
@@ -330,7 +352,7 @@ class ModuleToggleSelect(discord.ui.Select):
             return
 
         module_name = self.values[0]
-        new_state = not is_module_enabled(self.guild_id, module_name)
+        new_state = not await asyncio.to_thread(is_module_enabled, self.guild_id, module_name)
 
         # admin es el único módulo que controla su propio interruptor
         # (/config module, /togglemodulo). Apagarlo por error deja al server
@@ -351,7 +373,7 @@ class ModuleToggleSelect(discord.ui.Select):
             )
             return
 
-        toggle_guild_module(self.guild_id, module_name, new_state)
+        await asyncio.to_thread(toggle_guild_module, self.guild_id, module_name, new_state)
 
         # Reconocer la interacción YA: sync_guild_commands hace un PUT bulk-overwrite
         # de comandos que Discord rate-limita agresivamente (visto en producción:
@@ -367,7 +389,7 @@ class ModuleToggleSelect(discord.ui.Select):
         if guild is not None:
             await sync_guild_commands(self.bot, guild)
 
-        self.options = self._build_options()
+        self.options = await asyncio.to_thread(self._build_options, self.guild_id)
         icon = "✅" if new_state else "❌"
         estado = "activado" if new_state else "desactivado"
         descripcion = MODULE_DESCRIPTIONS.get(module_name, "")
@@ -387,11 +409,21 @@ class ModuleToggleView(discord.ui.View):
     Vista reutilizable del menú de módulos. timeout más largo que ChannelSelectView
     (900s por defecto) porque el uso principal —el asistente al entrar a un
     servidor— puede tardar en revisarse; /config module puede pasar otro valor.
+
+    Construir con ModuleToggleView.create(...) (async), no con el constructor
+    directo: las opciones del Select requieren leer la DB (is_module_enabled por
+    módulo) y discord.ui.View.__init__ no puede hacer await, así que ese cálculo
+    se hace antes, en un hilo aparte, y se pasa ya listo al constructor.
     """
 
-    def __init__(self, bot: commands.Bot, guild_id: int, timeout: float | None = 900):
+    def __init__(self, bot: commands.Bot, guild_id: int, options: list[discord.SelectOption], timeout: float | None = 900):
         super().__init__(timeout=timeout)
-        self.add_item(ModuleToggleSelect(bot, guild_id))
+        self.add_item(ModuleToggleSelect(bot, guild_id, options))
+
+    @classmethod
+    async def create(cls, bot: commands.Bot, guild_id: int, timeout: float | None = 900) -> "ModuleToggleView":
+        options = await asyncio.to_thread(ModuleToggleSelect._build_options, guild_id)
+        return cls(bot, guild_id, options, timeout=timeout)
 
 
 class Admin(commands.Cog):
@@ -436,7 +468,7 @@ class Admin(commands.Cog):
                 return name
         return None
 
-    def _module_active(self, guild_id: int, module_name: str | None) -> bool:
+    async def _module_active(self, guild_id: int, module_name: str | None) -> bool:
         """
         True si un módulo está operativo en este servidor (habilitado globalmente
         en modules.json Y activado para este guild). module_name=None significa
@@ -447,15 +479,17 @@ class Admin(commands.Cog):
         if module_name is None:
             return True
         modules = self._load_modules()
-        return bool(modules.get(module_name, {}).get("enabled")) and is_module_enabled(guild_id, module_name)
+        if not modules.get(module_name, {}).get("enabled"):
+            return False
+        return await asyncio.to_thread(is_module_enabled, guild_id, module_name)
 
-    def _get_config_channel(self, guild_id: int) -> discord.TextChannel | None:
+    async def _get_config_channel(self, guild_id: int) -> discord.TextChannel | None:
         """
         Devuelve el canal donde registrar cambios de configuración.
         Prioridad: config_logs_channel → mod_logs_channel → None (sin log).
         Centraliza la lógica de fallback para que _set_setting y _set_module no la repitan.
         """
-        config = get_or_create_guild_config(guild_id)
+        config = await asyncio.to_thread(get_or_create_guild_config, guild_id)
         if config.config_logs_channel:
             return self.bot.get_channel(config.config_logs_channel)
         if config.mod_logs_channel:
@@ -603,7 +637,7 @@ class Admin(commands.Cog):
         for module_name, module_data in modules.items():
             # Un módulo solo es 'Activo' si está habilitado globalmente Y en este servidor
             globally_enabled = module_data.get("enabled", False)
-            guild_enabled = is_module_enabled(guild_id, module_name)
+            guild_enabled = await asyncio.to_thread(is_module_enabled, guild_id, module_name)
             
             category = module_data.get("category", "sin categoría")
             help_text = MODULE_DESCRIPTIONS.get(module_name, "Sin descripción disponible")
@@ -621,10 +655,15 @@ class Admin(commands.Cog):
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @app_commands.command(name="recargar")
-    @app_commands.default_permissions(administrator=True)
-    @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.check(is_bot_owner)
     async def recargar_slash(self, interaction: discord.Interaction, module_name: str):
-        """/recargar [módulo] — recarga o carga el cog en caliente."""
+        """/recargar [módulo] — recarga o carga el cog en caliente.
+
+        Solo el dueño del bot: reload_extension afecta al proceso completo
+        (todos los guilds a la vez), no solo al servidor donde se invoca —
+        administrator=True local no era suficiente (ver _can_target_guild_sync
+        para el mismo problema en /sync y /limpiarsync).
+        """
         if module_name not in MODULE_EXTENSIONS:
             await interaction.response.send_message(f"No existe el módulo `{module_name}`.", ephemeral=True)
             return
@@ -674,11 +713,27 @@ class Admin(commands.Cog):
                     await interaction.followup.send("❌ Servidor no encontrado.", ephemeral=True)
                     return
 
+                if not _can_target_guild_sync(interaction, guild):
+                    await interaction.followup.send(
+                        "❌ Solo puedes sincronizar tu propio servidor. Sincronizar otro "
+                        "servidor requiere ser el dueño del bot.",
+                        ephemeral=True,
+                    )
+                    return
+
                 await sync_guild_commands(self.bot, guild)
                 await interaction.followup.send(
                     f"✅ Comandos sincronizados localmente en **{guild.name}** (según sus módulos activos). Son instantáneos.",
                     ephemeral=True)
             else:
+                if interaction.user.id not in OWNER_IDS:
+                    await interaction.followup.send(
+                        "❌ Re-sincronizar TODOS los servidores requiere ser el dueño del bot. "
+                        "Usa `/sync guild_id:current` para sincronizar solo este servidor.",
+                        ephemeral=True,
+                    )
+                    return
+
                 removed = await clear_global_commands(self.bot)
                 for index, guild in enumerate(self.bot.guilds):
                     if index > 0:
@@ -689,7 +744,15 @@ class Admin(commands.Cog):
                     f"Re-sincronizados {len(self.bot.guilds)} servidores según sus módulos activos.",
                     ephemeral=True)
         except Exception as e:
-            await interaction.followup.send(f"❌ Error al sincronizar: {e}", ephemeral=True)
+            # Si el sync tardó demasiado (varios guilds en cola de rate-limit 429),
+            # el token del webhook de la interacción puede haber expirado (~15 min)
+            # y este followup.send() fallaría también con 401 Invalid Webhook Token,
+            # escapándose como CommandInvokeError sin control. Se registra en logs
+            # en vez de dejarlo propagar.
+            try:
+                await interaction.followup.send(f"❌ Error al sincronizar: {e}", ephemeral=True)
+            except discord.HTTPException:
+                logging.exception("No se pudo notificar el error de /sync (token de interacción probablemente expirado)")
 
     @app_commands.command(name="limpiarsync")
     @app_commands.default_permissions(administrator=True)
@@ -713,6 +776,14 @@ class Admin(commands.Cog):
 
             if not guild:
                 await interaction.followup.send("❌ Servidor no encontrado.", ephemeral=True)
+                return
+
+            if not _can_target_guild_sync(interaction, guild):
+                await interaction.followup.send(
+                    "❌ Solo puedes limpiar el sync de tu propio servidor. Limpiar otro "
+                    "servidor requiere ser el dueño del bot.",
+                    ephemeral=True,
+                )
                 return
 
             await sync_guild_commands(self.bot, guild)
@@ -745,7 +816,7 @@ class Admin(commands.Cog):
             )
             return
 
-        current_state = is_module_enabled(interaction.guild.id, normalized)
+        current_state = await asyncio.to_thread(is_module_enabled, interaction.guild.id, normalized)
         new_state = not current_state
 
         # Mismo resguardo que ModuleToggleSelect: admin controla su propio
@@ -768,7 +839,7 @@ class Admin(commands.Cog):
             )
             return
 
-        toggle_guild_module(interaction.guild.id, normalized, new_state)
+        await asyncio.to_thread(toggle_guild_module, interaction.guild.id, normalized, new_state)
 
         await interaction.response.defer(ephemeral=True)
         await sync_guild_commands(self.bot, interaction.guild)
@@ -803,7 +874,7 @@ class Admin(commands.Cog):
     async def config_show(self, interaction: discord.Interaction):
         """/config show — muestra todos los canales y roles configurados para este servidor."""
         guild_id = interaction.guild.id
-        config = get_or_create_guild_config(guild_id)
+        config = await asyncio.to_thread(get_or_create_guild_config, guild_id)
         modules = self._load_modules()
 
         embed = discord.Embed(
@@ -822,19 +893,19 @@ class Admin(commands.Cog):
             return "✅ Sí" if val else "❌ No"
 
         # Helper para saber si un módulo está realmente operativo en este guild
-        def is_active(name):
-            return self._module_active(guild_id, name)
+        async def is_active(name):
+            return await self._module_active(guild_id, name)
 
         # Canales base (siempre se muestran)
         embed.add_field(name="Canal de logs de config", value=fmt_ch(config.config_logs_channel), inline=True)
         embed.add_field(name="Canal de logs de admin", value=fmt_ch(config.admin_logs_channel), inline=True)
 
         # Módulo de Bienvenida — "activo" = canal configurado (sin flag welcome_enabled)
-        if is_active("welcome"):
+        if await is_active("welcome"):
             embed.add_field(name="Canal de bienvenida", value=fmt_ch(config.welcome_channel), inline=True)
 
         # Módulo de Moderación
-        if is_active("moderation"):
+        if await is_active("moderation"):
             embed.add_field(name="Canal de moderación", value=fmt_ch(config.mod_logs_channel), inline=True)
             embed.add_field(name="Canal de verificación", value=fmt_ch(config.verification_channel), inline=True)
             embed.add_field(name="AutoMod Activo", value=fmt_bool(config.automod_enabled), inline=True)
@@ -844,7 +915,7 @@ class Admin(commands.Cog):
             embed.add_field(name="Timeout AutoMod", value=f"{config.automod_timeout_duration} min", inline=True)
 
         # Módulo EVE Online
-        if is_active("eve_online"):
+        if await is_active("eve_online"):
             embed.add_field(name="Canal de killmails", value=fmt_ch(config.killmails_channel), inline=True)
             embed.add_field(name="Canal de anuncios", value=fmt_ch(config.announcements_channel), inline=True)
             embed.add_field(name="zKill Valor Mín.", value=format_isk(config.zkill_min_value), inline=True)
@@ -852,7 +923,7 @@ class Admin(commands.Cog):
                             value=f"{fmt_bool(config.zkill_show_kills)} / {fmt_bool(config.zkill_show_losses)}",
                             inline=True)
 
-        if is_active("social"):
+        if await is_active("social"):
             embed.add_field(name="Canal de redes sociales", value=fmt_ch(config.social_channel), inline=True)
             embed.add_field(
                 name="Rol alertas sociales",
@@ -861,15 +932,15 @@ class Admin(commands.Cog):
             )
 
         # Roles (se muestran si los módulos correspondientes están activos)
-        if is_active("moderation"):
+        if await is_active("moderation"):
             embed.add_field(name="Rol verificado", value=fmt_role(config.role_verified), inline=True)
             embed.add_field(name="Rol no verificado", value=fmt_role(config.role_not_verified), inline=True)
             embed.add_field(name="Rol cuenta nueva", value=fmt_role(config.role_new_account), inline=True)
 
-        if is_active("roles"):
+        if await is_active("roles"):
             embed.add_field(name="Rol inactivo", value=fmt_role(config.role_inactive), inline=True)
 
-        if is_active("autorole"):
+        if await is_active("autorole"):
             embed.add_field(name="Rol auto-asignado", value=fmt_role(config.role_auto_assign), inline=True)
 
         # Prestigio: el estado real ya está en "Módulos del Bot" abajo
@@ -879,7 +950,7 @@ class Admin(commands.Cog):
         module_list = []
         for name, info in modules.items():
             globally_enabled = info.get("enabled")
-            guild_enabled = is_module_enabled(guild_id, name)
+            guild_enabled = await asyncio.to_thread(is_module_enabled, guild_id, name)
             
             if not globally_enabled:
                 status = "🔘"
@@ -907,7 +978,7 @@ class Admin(commands.Cog):
         en vez de choices estáticos, porque Discord no permite que un choices= cambie según el guild.
         """
         info = CHANNEL_TYPE_CONFIG.get(channel_type)
-        if info is None or not self._module_active(interaction.guild.id, info["module"]):
+        if info is None or not await self._module_active(interaction.guild.id, info["module"]):
             await interaction.response.send_message(
                 "Ese tipo de canal no existe o pertenece a un módulo desactivado en este servidor. "
                 "Elige una de las sugerencias del autocompletado.",
@@ -915,7 +986,7 @@ class Admin(commands.Cog):
             )
             return
 
-        update_guild_config(interaction.guild.id, **{info["column"]: destination.id})
+        await asyncio.to_thread(update_guild_config, interaction.guild.id, **{info["column"]: destination.id})
         await LoggingService.log_action(
             self.bot, interaction.guild,
             "Configuración · Canal actualizado",
@@ -931,7 +1002,7 @@ class Admin(commands.Cog):
         current = current.lower()
         choices = []
         for value, info in CHANNEL_TYPE_CONFIG.items():
-            if not self._module_active(interaction.guild_id, info["module"]):
+            if not await self._module_active(interaction.guild_id, info["module"]):
                 continue
             if current in value.lower() or current in info["label"].lower():
                 choices.append(app_commands.Choice(name=info["label"], value=value))
@@ -950,7 +1021,7 @@ class Admin(commands.Cog):
         role_type usa autocompletado filtrado por módulo activo, igual que config_channel.
         """
         info = ROLE_TYPE_CONFIG.get(role_type)
-        if info is None or not self._module_active(interaction.guild.id, info["module"]):
+        if info is None or not await self._module_active(interaction.guild.id, info["module"]):
             await interaction.response.send_message(
                 "Ese tipo de rol no existe o pertenece a un módulo desactivado en este servidor. "
                 "Elige una de las sugerencias del autocompletado.",
@@ -958,7 +1029,7 @@ class Admin(commands.Cog):
             )
             return
 
-        update_guild_config(interaction.guild.id, **{info["column"]: target_role.id})
+        await asyncio.to_thread(update_guild_config, interaction.guild.id, **{info["column"]: target_role.id})
         role_display = safe_role_mention(interaction.guild.id, target_role.id)
         await LoggingService.log_action(
             self.bot, interaction.guild,
@@ -975,7 +1046,7 @@ class Admin(commands.Cog):
         current = current.lower()
         choices = []
         for value, info in ROLE_TYPE_CONFIG.items():
-            if not self._module_active(interaction.guild_id, info["module"]):
+            if not await self._module_active(interaction.guild_id, info["module"]):
                 continue
             if current in value.lower() or current in info["label"].lower():
                 choices.append(app_commands.Choice(name=info["label"], value=value))
@@ -989,7 +1060,7 @@ class Admin(commands.Cog):
         /config module — abre un menú desplegable para activar/desactivar módulos
         de este servidor, en vez de pedir el nombre por texto (evita errores de tipeo).
         """
-        view = ModuleToggleView(self.bot, interaction.guild.id, timeout=180)
+        view = await ModuleToggleView.create(self.bot, interaction.guild.id, timeout=180)
         if not view.children[0].options:
             await interaction.response.send_message(
                 "No hay módulos habilitados globalmente en `modules.json` para alternar.",
@@ -1033,7 +1104,7 @@ class Admin(commands.Cog):
             await interaction.response.send_message("No has especificado ningún cambio.", ephemeral=True)
             return
 
-        update_guild_config(interaction.guild.id, **updates)
+        await asyncio.to_thread(update_guild_config, interaction.guild.id, **updates)
         await LoggingService.log_action(
             self.bot, interaction.guild,
             "AutoMod · Configuración actualizada",
@@ -1068,7 +1139,7 @@ class Admin(commands.Cog):
         guild_id = interaction.guild.id
 
         if action.value == "show":
-            items = get_automod_list(guild_id, list_type.value)
+            items = await asyncio.to_thread(get_automod_list, guild_id, list_type.value)
             if not items:
                 # Mostrar los defaults como referencia si la DB está vacía
                 from services.automod_service import DEFAULT_WHITELIST, DEFAULT_BLACKLIST, DEFAULT_SCAM_WORDS
@@ -1092,10 +1163,10 @@ class Admin(commands.Cog):
             return
 
         if action.value == "add":
-            add_to_automod_list(guild_id, list_type.value, item)
+            await asyncio.to_thread(add_to_automod_list, guild_id, list_type.value, item)
             await interaction.response.send_message(f"✅ Añadido `{item}` a la {list_type.name}.", ephemeral=True)
         else:
-            success = remove_from_automod_list(guild_id, list_type.value, item)
+            success = await asyncio.to_thread(remove_from_automod_list, guild_id, list_type.value, item)
             if success:
                 await interaction.response.send_message(f"✅ Eliminado `{item}` de la {list_type.name}.", ephemeral=True)
             else:
@@ -1151,7 +1222,7 @@ class Admin(commands.Cog):
             await interaction.response.send_message("No has especificado ningún cambio.", ephemeral=True)
             return
 
-        update_guild_config(interaction.guild.id, **updates)
+        await asyncio.to_thread(update_guild_config, interaction.guild.id, **updates)
         await LoggingService.log_action(
             self.bot, interaction.guild,
             "AutoMod · Puntuaciones actualizadas",
@@ -1168,7 +1239,7 @@ class Admin(commands.Cog):
 
     async def _show_config(self, ctx: commands.Context, category: str = None, key: str = None, value: str = None):
         """Muestra la configuración actual del servidor. Versión para comandos de prefijo (!config)."""
-        config = get_or_create_guild_config(ctx.guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, ctx.guild.id)
         embed = discord.Embed(
             title="Configuración del servidor",
             description=(
@@ -1232,7 +1303,7 @@ class Admin(commands.Cog):
             await ctx.send("El valor debe ser un ID numérico de Discord.")
             return
 
-        update_guild_config(ctx.guild.id, **{key_name: int(value)})
+        await asyncio.to_thread(update_guild_config, ctx.guild.id, **{key_name: int(value)})
         await LoggingService.log_action(
             self.bot, ctx.guild,
             "Configuración · Actualización manual",
@@ -1243,7 +1314,7 @@ class Admin(commands.Cog):
         await ctx.send(f"Configuración actualizada: `{key_name}` = `{value}`.")
 
         # Auditoría: registra quién cambió qué y cuándo en el canal de logs
-        log_channel = self._get_config_channel(ctx.guild.id)
+        log_channel = await self._get_config_channel(ctx.guild.id)
         if log_channel is not None:
             await log_channel.send(f"{ctx.author.mention} actualizó `{key_name}` a `{value}`.")
 
@@ -1274,7 +1345,7 @@ class Admin(commands.Cog):
         status_text = "activado" if desired_state else "desactivado"
         await ctx.send(f"Módulo `{normalized}` {status_text}. Reinicia el bot para aplicar el cambio.")
 
-        log_channel = self._get_config_channel(ctx.guild.id)
+        log_channel = await self._get_config_channel(ctx.guild.id)
         if log_channel is not None:
             await log_channel.send(f"{ctx.author.mention} {status_text} el módulo `{normalized}`.")
 

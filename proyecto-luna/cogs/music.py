@@ -8,6 +8,7 @@ from discord import app_commands
 from discord.ext import commands
 from yt_dlp import YoutubeDL
 
+from config import YTDL_COOKIEFILE, YTDL_DENO_PATH
 from services.logging_service import LoggingService
 from utils.checks import check_module_enabled
 
@@ -37,14 +38,17 @@ YTDL_OPTIONS = {
     "noplaylist": True,
     # Cookies de una cuenta de YouTube dedicada — necesarias porque el servidor
     # corre en una IP de datacenter (Oracle Cloud) y YouTube bloquea esas IPs
-    # con "Sign in to confirm you're not a bot" si no hay sesión.
-    "cookiefile": "/home/alexanderlinares_dev/eve-bot/proyecto-luna/cookies.txt",
+    # con "Sign in to confirm you're not a bot" si no hay sesión. Ruta viene de
+    # YTDL_COOKIEFILE en .env (antes hardcodeada al home de un usuario del
+    # sistema — rompía en cualquier otra máquina y filtraba ese usuario en el repo).
+    "cookiefile": YTDL_COOKIEFILE,
     # Permite a yt-dlp descargar el script que resuelve el challenge de JS de
     # YouTube (requiere el runtime de JS "deno" instalado en el sistema).
     "remote_components": ["ejs:github"],
-    # Ruta explícita al binario de deno — evita depender de que el PATH de la
-    # sesión/proceso que corre el bot tenga a ~/.deno/bin agregado.
-    "js_runtimes": {"deno": {"path": "/home/alexanderlinares_dev/.deno/bin/deno"}},
+    # Ruta al binario de deno — configurable vía YTDL_DENO_PATH (default "deno",
+    # confía en el PATH) para no depender de que el PATH del proceso que corre
+    # el bot tenga agregado ~/.deno/bin.
+    "js_runtimes": {"deno": {"path": YTDL_DENO_PATH}},
 }
 
 # Opciones para FFmpeg al reproducir un archivo YA DESCARGADO en disco.
@@ -152,8 +156,10 @@ class Music(commands.Cog):
         """
         Inicia la reproducción del primer item de la cola.
         Se llama solo cuando el bot NO está reproduciendo nada (/play inicial).
-        El callback after_play usa create_task porque after es una función síncrona
-        que se llama desde un hilo de FFmpeg — no puede hacer await directamente.
+        El callback after_play usa run_coroutine_threadsafe porque after es una
+        función síncrona que discord.py llama desde el hilo del AudioPlayer, no
+        desde el hilo del event loop — no puede hacer await directamente, y
+        programar la corrutina con loop.create_task() desde otro hilo no es seguro.
         """
         if interaction.guild is None:
             return
@@ -171,10 +177,17 @@ class Music(commands.Cog):
         source = discord.FFmpegPCMAudio(song["file_path"], **FFMPEG_OPTIONS)
 
         def after_play(error):
+            # after_play corre en el hilo del reproductor de audio de discord.py
+            # (AudioPlayer), NO en el hilo del event loop de asyncio. loop.create_task()
+            # solo es seguro llamarlo desde el hilo del loop; desde otro hilo puede
+            # correr en carrera con el propio scheduler del loop. run_coroutine_threadsafe
+            # es la forma correcta de programar una corrutina desde un hilo externo.
             if error and text_channel is not None:
-                self.bot.loop.create_task(text_channel.send(f"Error al reproducir la canción: {error}"))
+                asyncio.run_coroutine_threadsafe(
+                    text_channel.send(f"Error al reproducir la canción: {error}"), self.bot.loop
+                )
             self._cleanup_file(song.get("file_path"))
-            self.bot.loop.create_task(self._play_next(interaction))
+            asyncio.run_coroutine_threadsafe(self._play_next(interaction), self.bot.loop)
 
         voice_client.play(source, after=after_play)
         if text_channel is not None:
@@ -215,10 +228,17 @@ class Music(commands.Cog):
         source = discord.FFmpegPCMAudio(song["file_path"], **FFMPEG_OPTIONS)
 
         def after_play(error):
+            # after_play corre en el hilo del reproductor de audio de discord.py
+            # (AudioPlayer), NO en el hilo del event loop de asyncio. loop.create_task()
+            # solo es seguro llamarlo desde el hilo del loop; desde otro hilo puede
+            # correr en carrera con el propio scheduler del loop. run_coroutine_threadsafe
+            # es la forma correcta de programar una corrutina desde un hilo externo.
             if error and text_channel is not None:
-                self.bot.loop.create_task(text_channel.send(f"Error al reproducir la canción: {error}"))
+                asyncio.run_coroutine_threadsafe(
+                    text_channel.send(f"Error al reproducir la canción: {error}"), self.bot.loop
+                )
             self._cleanup_file(song.get("file_path"))
-            self.bot.loop.create_task(self._play_next(interaction))
+            asyncio.run_coroutine_threadsafe(self._play_next(interaction), self.bot.loop)
 
         voice_client.play(source, after=after_play)
         if text_channel is not None:

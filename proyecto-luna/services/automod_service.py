@@ -223,7 +223,7 @@ class AutoModService:
         - urls_info: list[dict] (detalle de las URLs encontradas)
         """
         guild_id = message.guild.id
-        config = get_or_create_guild_config(guild_id)
+        config = await asyncio.to_thread(get_or_create_guild_config, guild_id)
         
         # Si el sistema está desactivado, no hacemos nada
         if not getattr(config, 'automod_enabled', 0):
@@ -245,8 +245,8 @@ class AutoModService:
         urls = re.findall(r'https?://[^\s<>"]+|www\.[^\s<>"]+', content)
         
         if urls:
-            db_whitelist = get_automod_list(guild_id, "whitelist")
-            db_blacklist = get_automod_list(guild_id, "blacklist")
+            db_whitelist = await asyncio.to_thread(get_automod_list, guild_id, "whitelist")
+            db_blacklist = await asyncio.to_thread(get_automod_list, guild_id, "blacklist")
             
             # FIX: antes esto reemplazaba la whitelist/blacklist por defecto en cuanto el
             # servidor tenía una sola entrada personalizada guardada en la DB, dejando
@@ -300,7 +300,7 @@ class AutoModService:
                 rules_triggered.append(f"Múltiples enlaces detectados ({len(urls)})")
 
         # 3. Palabras de Scam
-        db_scam_words = get_automod_list(guild_id, "scam_word")
+        db_scam_words = await asyncio.to_thread(get_automod_list, guild_id, "scam_word")
         scam_words = db_scam_words if db_scam_words else DEFAULT_SCAM_WORDS
         
         found_scam = []

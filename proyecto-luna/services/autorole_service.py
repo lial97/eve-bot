@@ -1,3 +1,5 @@
+import asyncio
+
 import discord
 import logging
 from database import get_or_create_guild_config, is_module_enabled, update_guild_config
@@ -32,10 +34,10 @@ class AutoRoleService:
             return False, "❌ El rol seleccionado es gestionado por una integración y no puede asignarse manualmente."
 
         # Persistencia vía update_guild_config (limpia el caché de get_or_create_guild_config)
-        config = get_or_create_guild_config(guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, guild.id)
         is_update = config.role_auto_assign is not None
 
-        update_guild_config(guild.id, role_auto_assign=role.id)
+        await asyncio.to_thread(update_guild_config, guild.id, role_auto_assign=role.id)
         role_display = safe_role_mention(guild.id, role.id)
 
         if is_update:
@@ -49,7 +51,7 @@ class AutoRoleService:
         Retrieves the current auto-assign role for a guild.
         Returns the discord.Role object or None.
         """
-        config = get_or_create_guild_config(guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, guild.id)
         if not config.role_auto_assign:
             return None
 
@@ -62,7 +64,7 @@ class AutoRoleService:
         Disables the auto-assign role for a guild.
         Returns (success: bool, message: str).
         """
-        update_guild_config(guild.id, role_auto_assign=None)
+        await asyncio.to_thread(update_guild_config, guild.id, role_auto_assign=None)
         return True, "✅ El AutoRol ha sido desactivado."
 
     @staticmethod
@@ -72,10 +74,10 @@ class AutoRoleService:
         Called on member join event.
         """
         guild = member.guild
-        if not is_module_enabled(guild.id, "autorole"):
+        if not await asyncio.to_thread(is_module_enabled, guild.id, "autorole"):
             return
 
-        config = get_or_create_guild_config(guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, guild.id)
 
         if not config.role_auto_assign:
             return

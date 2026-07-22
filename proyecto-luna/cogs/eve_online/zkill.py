@@ -170,7 +170,7 @@ class Zkill(commands.Cog):
         attacker_alliances = {a.get("alliance_id") for a in attackers if a.get("alliance_id")}
 
         # Obtener toda la watchlist global para cruzar datos de forma eficiente
-        full_watchlist = get_watchlist()
+        full_watchlist = await asyncio.to_thread(get_watchlist, )
 
         # Mapa de guild_id -> lista de coincidencias (is_loss, entity_name)
         guilds_to_notify = {}
@@ -204,14 +204,14 @@ class Zkill(commands.Cog):
                 guilds_to_notify[item.guild_id].append(is_loss)
 
         for guild_id, matches in guilds_to_notify.items():
-            if not is_module_enabled(guild_id, "eve_online"):
+            if not await asyncio.to_thread(is_module_enabled, guild_id, "eve_online"):
                 continue
 
             guild = self.bot.get_guild(guild_id)
             if not guild:
                 continue
 
-            config = get_or_create_guild_config(guild_id)
+            config = await asyncio.to_thread(get_or_create_guild_config, guild_id)
             if not config.killmails_channel:
                 continue
 
@@ -295,7 +295,7 @@ class Zkill(commands.Cog):
         if show_losses is not None: updates["zkill_show_losses"] = 1 if show_losses else 0
 
         if updates:
-            update_guild_config(interaction.guild.id, **updates)
+            await asyncio.to_thread(update_guild_config, interaction.guild.id, **updates)
             await LoggingService.log_action(
                 self.bot, interaction.guild,
                 "zKill · Filtros actualizados",
@@ -306,7 +306,7 @@ class Zkill(commands.Cog):
             )
             await interaction.response.send_message("Configuración de zKillboard actualizada.", ephemeral=True)
         else:
-            config = get_or_create_guild_config(interaction.guild.id)
+            config = await asyncio.to_thread(get_or_create_guild_config, interaction.guild.id)
             msg = (f"**Configuración actual:**\n"
                    f"Valor mínimo: {format_isk(config.zkill_min_value)}\n"
                    f"Mostrar kills: {'Sí' if config.zkill_show_kills else 'No'}\n"
@@ -318,7 +318,7 @@ class Zkill(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def add_corp(self, interaction: discord.Interaction, corp_id: int):
-        config = get_or_create_guild_config(interaction.guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, interaction.guild.id)
         if not config.killmails_channel:
             return await interaction.response.send_message(
                 "Primero debes configurar el canal de killmails con `/config channel`.", ephemeral=True
@@ -326,7 +326,7 @@ class Zkill(commands.Cog):
 
         await interaction.response.defer()
         name = await get_esi_name(corp_id, "corporation")
-        add_to_watchlist(interaction.guild.id, corp_id, "corporation", name)
+        await asyncio.to_thread(add_to_watchlist, interaction.guild.id, corp_id, "corporation", name)
         await LoggingService.log_action(
             self.bot, interaction.guild,
             "zKill · Corporación añadida",
@@ -342,7 +342,7 @@ class Zkill(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def add_alliance(self, interaction: discord.Interaction, alliance_id: int):
-        config = get_or_create_guild_config(interaction.guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, interaction.guild.id)
         if not config.killmails_channel:
             return await interaction.response.send_message(
                 "Primero debes configurar el canal de killmails con `/config channel`.", ephemeral=True
@@ -350,7 +350,7 @@ class Zkill(commands.Cog):
 
         await interaction.response.defer()
         name = await get_esi_name(alliance_id, "alliance")
-        add_to_watchlist(interaction.guild.id, alliance_id, "alliance", name)
+        await asyncio.to_thread(add_to_watchlist, interaction.guild.id, alliance_id, "alliance", name)
         await LoggingService.log_action(
             self.bot, interaction.guild,
             "zKill · Alianza añadida",
@@ -366,7 +366,7 @@ class Zkill(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def add_char(self, interaction: discord.Interaction, char_id: int):
-        config = get_or_create_guild_config(interaction.guild.id)
+        config = await asyncio.to_thread(get_or_create_guild_config, interaction.guild.id)
         if not config.killmails_channel:
             return await interaction.response.send_message(
                 "Primero debes configurar el canal de killmails con `/config channel`.", ephemeral=True
@@ -374,7 +374,7 @@ class Zkill(commands.Cog):
 
         await interaction.response.defer()
         name = await get_esi_name(char_id, "character")
-        add_to_watchlist(interaction.guild.id, char_id, "character", name)
+        await asyncio.to_thread(add_to_watchlist, interaction.guild.id, char_id, "character", name)
         await LoggingService.log_action(
             self.bot, interaction.guild,
             "zKill · Personaje añadido",
@@ -389,7 +389,7 @@ class Zkill(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def list_watchlist(self, interaction: discord.Interaction):
-        watchlist = get_watchlist(interaction.guild.id)
+        watchlist = await asyncio.to_thread(get_watchlist, interaction.guild.id)
         if not watchlist:
             return await interaction.response.send_message("La lista de seguimiento está vacía.", ephemeral=True)
 
@@ -409,7 +409,7 @@ class Zkill(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def remove_watchlist(self, interaction: discord.Interaction, entity_id: int):
-        if remove_from_watchlist(interaction.guild.id, entity_id):
+        if await asyncio.to_thread(remove_from_watchlist, interaction.guild.id, entity_id):
             await LoggingService.log_action(
                 self.bot, interaction.guild,
                 "zKill · Entidad eliminada",

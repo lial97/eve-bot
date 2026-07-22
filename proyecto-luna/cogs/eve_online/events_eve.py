@@ -72,10 +72,10 @@ class EventsEve(commands.Cog):
             return
 
         for guild in self.bot.guilds:
-            if not is_module_enabled(guild.id, "eve_online"):
+            if not await asyncio.to_thread(is_module_enabled, guild.id, "eve_online"):
                 continue
 
-            config = get_or_create_guild_config(guild.id)
+            config = await asyncio.to_thread(get_or_create_guild_config, guild.id)
             # El canal de anuncios se configura por servidor en GuildConfig.announcements_channel
             if config.announcements_channel is None:
                 continue

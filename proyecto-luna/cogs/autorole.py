@@ -1,3 +1,5 @@
+import asyncio
+
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -18,7 +20,7 @@ class AutoRole(commands.Cog):
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
         """Se dispara cuando un nuevo miembro entra al servidor."""
-        if not is_module_enabled(member.guild.id, "autorole"):
+        if not await asyncio.to_thread(is_module_enabled, member.guild.id, "autorole"):
             return
         await AutoRoleService.assign_role_to_member(member, self.bot)
 

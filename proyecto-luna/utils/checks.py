@@ -1,3 +1,5 @@
+import asyncio
+
 import discord
 from discord import app_commands
 
@@ -13,7 +15,7 @@ async def check_module_enabled(interaction: discord.Interaction, module_name: st
     if interaction.guild is None:
         return True  # Comandos en DM siempre permitidos o manejados por otro lado
 
-    enabled = is_module_enabled(interaction.guild_id, module_name)
+    enabled = await asyncio.to_thread(is_module_enabled, interaction.guild_id, module_name)
     if not enabled:
         await interaction.response.send_message(
             f"❌ El módulo `{module_name}` está desactivado en este servidor.",
