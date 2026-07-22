@@ -3,9 +3,26 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+BASE_DIR = Path(__file__).parent
+
 # Carga el .env desde la carpeta donde está config.py (proyecto-luna/).
 # Usar la ruta absoluta evita que falle si el bot se ejecuta desde otro directorio.
-load_dotenv(Path(__file__).parent / ".env")
+load_dotenv(BASE_DIR / ".env")
+
+
+def _parse_int_env(var_name: str, raw_value: str) -> int:
+    """int() con un mensaje de error claro si el valor no es numérico. Sin
+    esto, un typo en el .env (comillas, espacio de más, texto) crashea el
+    bot al importar config.py con un ValueError críptico
+    ("invalid literal for int() with base 10: ...") que no dice qué variable
+    está mal ni dónde mirar."""
+    try:
+        return int(raw_value)
+    except ValueError:
+        raise ValueError(
+            f"La variable de entorno {var_name} debe ser un número entero, "
+            f"pero tiene el valor {raw_value!r}. Revisa tu archivo .env."
+        ) from None
 
 # ----------------------------------------------------------------
 #  DISCORD
@@ -25,11 +42,11 @@ def _parse_owner_ids() -> frozenset[int]:
     ids: set[int] = set()
     single = os.getenv("OWNER_ID", "").strip()
     if single:
-        ids.add(int(single))
+        ids.add(_parse_int_env("OWNER_ID", single))
     for part in os.getenv("OWNER_IDS", "").split(","):
         part = part.strip()
         if part:
-            ids.add(int(part))
+            ids.add(_parse_int_env("OWNER_IDS", part))
     return frozenset(ids)
 
 
@@ -38,7 +55,8 @@ OWNER_IDS = _parse_owner_ids()
 # Servidor donde Discord muestra /broadcast en el autocompletado.
 # En el resto de guilds el comando NO se sincroniza (nadie lo ve).
 # Clic derecho en el icono del servidor → Copiar ID de servidor.
-OWNER_GUILD_ID = int(os.getenv("OWNER_GUILD_ID")) if os.getenv("OWNER_GUILD_ID") else None
+_owner_guild_id_raw = os.getenv("OWNER_GUILD_ID")
+OWNER_GUILD_ID = _parse_int_env("OWNER_GUILD_ID", _owner_guild_id_raw) if _owner_guild_id_raw else None
 
 # ----------------------------------------------------------------
 #  IDENTIFICACIÓN ANTE APIs EXTERNAS
@@ -59,12 +77,18 @@ BOT_USER_AGENT = os.getenv(
 
 # Ruta del archivo SQLite en disco. Se asegura que sea relativa a la carpeta del proyecto
 # para evitar que se creen múltiples archivos .db si el bot se lanza desde carpetas distintas.
-DEFAULT_DB_PATH = str(Path(__file__).parent / "bot.db")
+DEFAULT_DB_PATH = str(BASE_DIR / "bot.db")
 DATABASE_PATH = os.getenv("DATABASE_PATH", DEFAULT_DB_PATH)
 
-# URL que SQLAlchemy usa para conectarse. Path.resolve() convierte la ruta a absoluta,
-# lo que evita problemas si el bot se ejecuta desde un directorio diferente.
-DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{Path(DATABASE_PATH).resolve()}")
+# URL que SQLAlchemy usa para conectarse. Si DATABASE_PATH viene del .env como
+# ruta RELATIVA, se resuelve contra BASE_DIR (esta carpeta) y no contra el cwd
+# del proceso — antes, Path(DATABASE_PATH).resolve() a secas resolvía contra
+# el cwd, reintroduciendo justo el problema de "distintos .db según desde
+# dónde se lance el bot" que este mismo bloque dice prevenir.
+_db_path = Path(DATABASE_PATH)
+if not _db_path.is_absolute():
+    _db_path = BASE_DIR / _db_path
+DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{_db_path.resolve()}")
 
 # ----------------------------------------------------------------
 #  REGLAS DE MODERACIÓN
@@ -72,11 +96,11 @@ DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{Path(DATABASE_PATH).resolv
 
 # Cuentas con menos de estos días de antigüedad se marcan como "cuenta nueva".
 # Se puede ajustar desde el .env sin tocar código. Por defecto: 7 días.
-NEW_ACCOUNT_DAYS = int(os.getenv("NEW_ACCOUNT_DAYS", "7"))
+NEW_ACCOUNT_DAYS = _parse_int_env("NEW_ACCOUNT_DAYS", os.getenv("NEW_ACCOUNT_DAYS", "7"))
 
 # Miembros sin actividad por esta cantidad de días reciben el rol Inactivo.
 # Lo usa cogs/roles.py en su tarea programada. Por defecto: 90 días.
-INACTIVITY_DAYS = int(os.getenv("INACTIVITY_DAYS", "90"))
+INACTIVITY_DAYS = _parse_int_env("INACTIVITY_DAYS", os.getenv("INACTIVITY_DAYS", "90"))
 
 # ----------------------------------------------------------------
 #  EVE ONLINE
@@ -85,7 +109,8 @@ INACTIVITY_DAYS = int(os.getenv("INACTIVITY_DAYS", "90"))
 # ID de la corporación en EVE Online. Lo usa cogs/eve_online/zkill.py para filtrar
 # solo los killmails que pertenecen a la corp.
 # Se convierte a int solo si el valor existe, para no crashear si no está en .env.
-EVE_CORP_ID = int(os.getenv("EVE_CORP_ID")) if os.getenv("EVE_CORP_ID") else None
+_eve_corp_id_raw = os.getenv("EVE_CORP_ID")
+EVE_CORP_ID = _parse_int_env("EVE_CORP_ID", _eve_corp_id_raw) if _eve_corp_id_raw else None
 
 # API key de Anthropic para el fit advisor con Claude AI.
 # Solo necesaria si el módulo eve_online está habilitado en modules.json.

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 import discord
 from discord import app_commands
@@ -14,6 +15,8 @@ try:
     from anthropic import Anthropic
 except ImportError:
     Anthropic = None
+
+logger = logging.getLogger(__name__)
 
 
 class FitAdvisor(commands.Cog):
@@ -78,8 +81,8 @@ class FitAdvisor(commands.Cog):
             if response.content and len(response.content) > 0:
                 return response.content[0].text
             return None
-        except Exception as e:
-            # En producción se recomienda loguear el error 'e'
+        except Exception:
+            logger.exception("Error llamando a la API de Anthropic para /fit")
             return None
 
     @app_commands.command(name="fit", description="Asesora sobre fits para una nave y actividad")

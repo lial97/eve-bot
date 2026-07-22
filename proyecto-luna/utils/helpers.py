@@ -58,7 +58,7 @@ def describe_order_count(count: int) -> str:
     """
     Devuelve un texto legible para la cantidad de órdenes de mercado.
     Maneja el caso singular/plural y el caso sin órdenes.
-    Lo usa cogs/prices.py al mostrar cuántas órdenes de compra/venta hay disponibles.
+    Lo usa cogs/eve_online/prices.py al mostrar cuántas órdenes de compra/venta hay disponibles.
     """
     if count == 0:
         return "sin órdenes"

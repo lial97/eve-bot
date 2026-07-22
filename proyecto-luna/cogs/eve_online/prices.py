@@ -1,3 +1,5 @@
+import asyncio
+
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
@@ -113,8 +115,13 @@ class Prices(commands.Cog):
                 return
             match = {"type_id": type_id, "name": item_name, "exact": True, "score": 100.0}
 
-        buy_orders = await fetch_market_orders(match["type_id"], hub["region_id"], "buy")
-        sell_orders = await fetch_market_orders(match["type_id"], hub["region_id"], "sell")
+        # Concurrentes en vez de secuenciales: son dos requests independientes
+        # (buy/sell), esperarlas una tras otra duplica la latencia que percibe
+        # quien pidió /precio sin ninguna necesidad.
+        buy_orders, sell_orders = await asyncio.gather(
+            fetch_market_orders(match["type_id"], hub["region_id"], "buy"),
+            fetch_market_orders(match["type_id"], hub["region_id"], "sell"),
+        )
 
         if buy_orders is None or sell_orders is None:
             await interaction.followup.send("No pude obtener datos de mercado de EVE en este momento.")

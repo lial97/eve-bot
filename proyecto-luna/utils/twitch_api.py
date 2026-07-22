@@ -10,20 +10,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import time
 from typing import Any
 
 import aiohttp
 
 from config import TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET
+from utils.api_common import ClientCredentialsToken
 
 logger = logging.getLogger(__name__)
 
 HELIX = "https://api.twitch.tv/helix"
 TOKEN_URL = "https://id.twitch.tv/oauth2/token"
-
-_token: str | None = None
-_token_expires_at: float = 0.0
 
 # Login: letras, números, guión bajo (Twitch)
 _LOGIN_RE = re.compile(r"^[a-zA-Z0-9_]{1,25}$")
@@ -39,8 +36,21 @@ class TwitchAPIError(Exception):
         self.status = status
 
 
+# Manejo de token OAuth client-credentials compartido con kick_api.py (ver
+# utils/api_common.py) — antes cada archivo reimplementaba el mismo patrón
+# (pedir, cachear, renovar) casi línea por línea.
+_token_manager = ClientCredentialsToken(
+    service_name="Twitch",
+    token_url=TOKEN_URL,
+    client_id=TWITCH_CLIENT_ID,
+    client_secret=TWITCH_CLIENT_SECRET,
+    error_cls=TwitchAPIError,
+    not_configured_hint="Créalos en https://dev.twitch.tv/console",
+)
+
+
 def twitch_configured() -> bool:
-    return bool(TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET)
+    return _token_manager.is_configured()
 
 
 def parse_twitch_login(raw: str) -> str | None:
@@ -58,39 +68,7 @@ def parse_twitch_login(raw: str) -> str | None:
 
 
 async def _ensure_token(session: aiohttp.ClientSession) -> str:
-    global _token, _token_expires_at
-    if _token and time.time() < _token_expires_at - 60:
-        return _token
-    if not twitch_configured():
-        raise TwitchAPIError(
-            "Faltan TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET en el .env. "
-            "Créalos en https://dev.twitch.tv/console"
-        )
-    try:
-        async with session.post(
-            TOKEN_URL,
-            data={
-                "client_id": TWITCH_CLIENT_ID,
-                "client_secret": TWITCH_CLIENT_SECRET,
-                "grant_type": "client_credentials",
-            },
-            timeout=aiohttp.ClientTimeout(total=15),
-        ) as resp:
-            if resp.status != 200:
-                body = await resp.text()
-                raise TwitchAPIError(
-                    f"No se pudo obtener token de Twitch (HTTP {resp.status}). {body[:200]}",
-                    resp.status,
-                )
-            data = await resp.json()
-    except TwitchAPIError:
-        raise
-    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
-        logger.warning("Twitch token: error de red: %s", exc)
-        raise TwitchAPIError(f"Error de red al obtener token de Twitch: {exc}") from exc
-    _token = data["access_token"]
-    _token_expires_at = time.time() + int(data.get("expires_in", 3600))
-    return _token
+    return await _token_manager.ensure_token(session)
 
 
 def _headers(token: str) -> dict[str, str]:
@@ -112,8 +90,7 @@ async def resolve_user(session: aiohttp.ClientSession, login: str) -> dict[str, 
             timeout=aiohttp.ClientTimeout(total=15),
         ) as resp:
             if resp.status == 401:
-                global _token
-                _token = None
+                _token_manager.invalidate()
                 raise TwitchAPIError("Token de Twitch inválido; se reintentará en el próximo ciclo.", 401)
             if resp.status != 200:
                 raise TwitchAPIError(f"Twitch /users respondió {resp.status}.", resp.status)
@@ -159,8 +136,7 @@ async def get_streams_by_user_ids(
                 timeout=aiohttp.ClientTimeout(total=20),
             ) as resp:
                 if resp.status == 401:
-                    global _token
-                    _token = None
+                    _token_manager.invalidate()
                     raise TwitchAPIError("Token de Twitch inválido.", 401)
                 if resp.status == 429:
                     raise TwitchAPIError("Rate limit de Twitch (429). Espera al siguiente ciclo.", 429)

@@ -1,13 +1,16 @@
 """Configuración de la base de datos y modelos para el bot."""
 
+import logging
+from collections import OrderedDict
 from datetime import datetime
 
-from functools import lru_cache
 from sqlalchemy import BigInteger, Column, DateTime, Float, Integer, String, UniqueConstraint, create_engine, event, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from config import DATABASE_URL
+
+logger = logging.getLogger(__name__)
 
 # create_engine conecta SQLAlchemy con el archivo SQLite definido en config.py
 # future=True activa el modo 2.0 de SQLAlchemy (más moderno y estable)
@@ -263,12 +266,39 @@ SOCIAL_MAX_PER_PLATFORM = 5
 #  FUNCIONES DE ACCESO A LA BASE DE DATOS
 # ----------------------------------------------------------------
 
-@lru_cache(maxsize=128)
+# Caché manual (no @lru_cache) para poder invalidar UN solo guild al escribir
+# en vez de vaciar la config de todos los servidores en cada update_guild_config
+# (con @lru_cache, cache_clear() no distingue por clave). OrderedDict +
+# move_to_end implementa LRU real con eviction acotada, igual que lru_cache.
+#
+# IMPORTANTE: los objetos que viven acá son instancias de GuildConfig
+# desprendidas de su sesión (session.expunge). Nunca mutar sus atributos
+# directamente (`config.campo = valor`) — los cambios SIEMPRE deben pasar por
+# update_guild_config(), que escribe en la DB y solo entonces invalida (o
+# reemplaza) la entrada de este caché. Mutar el objeto cacheado a mano lo
+# dejaría desincronizado de la DB sin que nada lo detecte.
+_guild_config_cache: "OrderedDict[int, GuildConfig]" = OrderedDict()
+_GUILD_CONFIG_CACHE_MAXSIZE = 128
+
+
+def _cache_guild_config(guild_id: int, config: GuildConfig) -> None:
+    _guild_config_cache[guild_id] = config
+    _guild_config_cache.move_to_end(guild_id)
+    if len(_guild_config_cache) > _GUILD_CONFIG_CACHE_MAXSIZE:
+        _guild_config_cache.popitem(last=False)  # descarta el usado menos recientemente
+
+
 def get_or_create_guild_config(guild_id: int) -> GuildConfig:
     """
     Devuelve la config del servidor. Si no existe aún, la crea con valores nulos.
     Implementa caché para evitar saturar la base de datos en eventos frecuentes.
+    Ver advertencia sobre mutabilidad en el comentario de _guild_config_cache.
     """
+    cached = _guild_config_cache.get(guild_id)
+    if cached is not None:
+        _guild_config_cache.move_to_end(guild_id)
+        return cached
+
     with SessionLocal() as session:
         config = session.query(GuildConfig).filter_by(guild_id=guild_id).first()
         if config is None:
@@ -290,13 +320,17 @@ def get_or_create_guild_config(guild_id: int) -> GuildConfig:
                 config = session.query(GuildConfig).filter_by(guild_id=guild_id).first()
                 if config is None:
                     raise
-        return config
+        session.expunge(config)
+
+    _cache_guild_config(guild_id, config)
+    return config
 
 
 def update_guild_config(guild_id: int, **kwargs) -> GuildConfig:
     """
     Actualiza uno o más campos de la config de un guild.
-    Limpia el caché de get_or_create_guild_config para reflejar los cambios.
+    Reemplaza la entrada de ese guild en el caché de get_or_create_guild_config
+    (no afecta la de otros servidores).
     """
     with SessionLocal() as session:
         config = session.query(GuildConfig).filter_by(guild_id=guild_id).first()
@@ -329,11 +363,15 @@ def update_guild_config(guild_id: int, **kwargs) -> GuildConfig:
             session.commit()
 
         session.refresh(config)
+        session.expunge(config)
 
-        # Limpiar caché para que la próxima lectura vea los datos actualizados
-        get_or_create_guild_config.cache_clear()
+    # Reemplazar (no solo invalidar) la entrada de ESTE guild — deja el caché
+    # con el dato fresco al instante en vez de forzar una relectura de DB en
+    # el próximo get_or_create_guild_config, y no toca la entrada de ningún
+    # otro servidor.
+    _cache_guild_config(guild_id, config)
 
-        return config
+    return config
 
 
 def add_warning(guild_id: int, user_id: int, moderator_id: int, reason: str) -> Warning:
@@ -537,15 +575,38 @@ def add_social_subscription(
             custom_message=custom_message,
         )
         session.add(item)
-        session.commit()
-        session.refresh(item)
+        try:
+            session.commit()
+            session.refresh(item)
+        except IntegrityError:
+            # Carrera: otra llamada concurrente insertó la misma suscripción
+            # (mismo guild+platform+external_id, choca con uq_social_sub) entre
+            # nuestro SELECT de "exists" y este INSERT. Quien pierde la carrera
+            # relee la fila ganadora y la trata como si ya existiera — mismo
+            # resultado que el usuario habría visto si el orden hubiera sido
+            # al revés.
+            session.rollback()
+            existing = session.query(SocialSubscription).filter_by(
+                guild_id=guild_id, platform=platform, external_id=external_id
+            ).first()
+            if existing is None:
+                raise
+            return existing, "exists"
         return item, "ok"
+
+
+def _escape_like(value: str) -> str:
+    """Escapa % y _ (comodines de LIKE/ILIKE) para que un valor con esos
+    caracteres se busque literal en vez de como patrón — sin esto, ej. buscar
+    "test_2" también matchea "testX2" por accidente."""
+    return value.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
 
 
 def remove_social_subscription(guild_id: int, platform: str, external_id: str) -> bool:
     """Elimina una suscripción por ID externo. True si se borró."""
     platform = platform.lower().strip()
     external_id = str(external_id).strip()
+    escaped_id = _escape_like(external_id)
     with SessionLocal() as session:
         item = session.query(SocialSubscription).filter_by(
             guild_id=guild_id, platform=platform, external_id=external_id
@@ -555,14 +616,14 @@ def remove_social_subscription(guild_id: int, platform: str, external_id: str) -
             item = (
                 session.query(SocialSubscription)
                 .filter_by(guild_id=guild_id, platform=platform)
-                .filter(SocialSubscription.login_or_slug.ilike(external_id))
+                .filter(SocialSubscription.login_or_slug.ilike(escaped_id, escape="\\"))
                 .first()
             )
         if not item:
             item = (
                 session.query(SocialSubscription)
                 .filter_by(guild_id=guild_id, platform=platform)
-                .filter(SocialSubscription.display_name.ilike(external_id))
+                .filter(SocialSubscription.display_name.ilike(escaped_id, escape="\\"))
                 .first()
             )
         if item:
@@ -643,11 +704,10 @@ def delete_guild_data(guild_id: int) -> None:
         for model in _GUILD_SCOPED_MODELS:
             session.query(model).filter(model.guild_id == guild_id).delete(synchronize_session=False)
         session.commit()
-    # El caché de get_or_create_guild_config no distingue por guild al limpiarse
-    # (cache_clear() vacía todo), pero es necesario para no servir una copia en
-    # memoria de la config recién borrada si algo la consulta antes de que
-    # expire por su cuenta.
-    get_or_create_guild_config.cache_clear()
+    # Solo la entrada de ESTE guild — sin esto, get_or_create_guild_config
+    # seguiría devolviendo la config recién borrada desde el caché en vez de
+    # recrearla en su próxima llamada.
+    _guild_config_cache.pop(guild_id, None)
 
 
 def init_db() -> None:
@@ -701,9 +761,17 @@ def init_db() -> None:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}"))
                 conn.commit()
                 print(f"Columna '{column}' agregada a la tabla '{table}'.")
-            except Exception:
-                # Si la columna ya existe, SQLite lanzará un error que ignoramos.
-                pass
+            except Exception as e:
+                # "duplicate column name" es el caso esperado (la columna ya existe
+                # de un arranque anterior) y se ignora en silencio. Cualquier otro
+                # motivo (DB bloqueada, permisos, disco lleno) se loguea — antes
+                # desaparecía sin rastro y la tabla podía quedar inconsistente sin
+                # que nadie se enterara.
+                if "duplicate column" not in str(e).lower():
+                    logger.warning(
+                        "Migración de columna '%s.%s' falló por un motivo inesperado: %s",
+                        table, column, e,
+                    )
 
         # Índice único en guild_modules (guild_id + module_name).
         # create_all no añade constraints a tablas ya existentes; deduplicamos antes.
@@ -719,7 +787,7 @@ def init_db() -> None:
             ))
             conn.commit()
         except Exception:
-            pass
+            logger.exception("Falló la deduplicación de guild_modules antes de crear el índice único.")
 
         try:
             conn.execute(text(
@@ -728,4 +796,4 @@ def init_db() -> None:
             ))
             conn.commit()
         except Exception:
-            pass
+            logger.exception("Falló la creación del índice único uq_guild_module.")

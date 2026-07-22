@@ -20,6 +20,7 @@ import logging
 import aiohttp
 
 from config import RIOT_API_KEY
+from utils.api_common import get_json
 
 logger = logging.getLogger(__name__)
 
@@ -61,21 +62,31 @@ def _headers():
     return {"X-Riot-Token": RIOT_API_KEY}
 
 
+# Mensajes por status HTTP — el helper genérico de traducción status->excepción
+# vive en utils/api_common.py (compartido con pubg_api.py), pero cada servicio
+# mantiene sus propios mensajes (más específicos y útiles que un texto genérico).
+_ERROR_MESSAGES = {
+    404: "No se encontró ese jugador. Revisa el nombre y la región.",
+    401: (
+        "La API key de Riot es inválida o expiró (las keys de desarrollo duran 24h). "
+        "Genera una nueva en developer.riotgames.com y actualiza RIOT_API_KEY en el .env."
+    ),
+    403: (
+        "La API key de Riot es inválida o expiró (las keys de desarrollo duran 24h). "
+        "Genera una nueva en developer.riotgames.com y actualiza RIOT_API_KEY en el .env."
+    ),
+    429: "Se alcanzó el límite de peticiones a la API de Riot. Intenta en un minuto.",
+}
+
+
 async def _get(session: aiohttp.ClientSession, url: str):
-    async with session.get(url, headers=_headers(), timeout=aiohttp.ClientTimeout(total=10)) as resp:
-        if resp.status == 404:
-            raise RiotAPIError("No se encontró ese jugador. Revisa el nombre y la región.", 404)
-        if resp.status == 401 or resp.status == 403:
-            raise RiotAPIError(
-                "La API key de Riot es inválida o expiró (las keys de desarrollo duran 24h). "
-                "Genera una nueva en developer.riotgames.com y actualiza RIOT_API_KEY en el .env.",
-                resp.status,
-            )
-        if resp.status == 429:
-            raise RiotAPIError("Se alcanzó el límite de peticiones a la API de Riot. Intenta en un minuto.", 429)
-        if resp.status != 200:
-            raise RiotAPIError(f"Riot API respondió con error {resp.status}.", resp.status)
-        return await resp.json()
+    return await get_json(
+        session, url,
+        headers=_headers(),
+        error_cls=RiotAPIError,
+        error_messages=_ERROR_MESSAGES,
+        default_message_fmt="Riot API respondió con error {status}.",
+    )
 
 
 async def get_puuid(riot_id: str, platform: str) -> tuple[str, str, str]:

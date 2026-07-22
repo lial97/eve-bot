@@ -15,13 +15,6 @@ logger = logging.getLogger(__name__)
 # Si CCP cambia la versión de la API, solo hay que actualizar esta constante.
 ESI_BASE = "https://esi.evetech.net/latest"
 
-# URL del Websocket de zKillboard para notificaciones en tiempo real.
-# NOTA: en la práctica varios clientes de terceros (no solo el nuestro) han reportado
-# que Cloudflare bloquea este websocket por "fingerprint" de cliente no-navegador,
-# independiente de los headers que se manden. Por eso el cog zkill usa R2Z2 (abajo)
-# como mecanismo principal, no este websocket.
-ZKILL_WS_URL = "wss://zkillboard.com/websocket/"
-
 # R2Z2: mecanismo ACTUAL de zKillboard para iterar killmails casi en tiempo real.
 # Reemplaza tanto al websocket como a RedisQ, que zKillboard dio de baja (el repo oficial
 # github.com/zKillboard/RedisQ está archivado, y zkillredisq.stream ya no resuelve).
@@ -41,6 +34,22 @@ DEFAULT_HEADERS = {
 # Caché en memoria para evitar consultas repetitivas a ESI
 # Estructura: { (entity_id, type): "Name" }
 _esi_cache = {}
+
+# Sesión aiohttp compartida y reutilizada entre llamadas (fetch_json, post_json,
+# fetch_market_orders) en vez de abrir una nueva por request. Antes cada llamada
+# hacía su propio handshake TLS/DNS desde cero — con overhead real en los casos
+# de más volumen de este módulo: resolve_type_names itera miles de type_ids en
+# chunks de 1000, y send_kill_embed (zkill.py) hace hasta 5 llamadas por killmail.
+# Se crea perezosamente (lazy) porque aiohttp.ClientSession necesita un event
+# loop corriendo, y este módulo se importa antes de que el bot conecte.
+_shared_session: aiohttp.ClientSession | None = None
+
+
+async def get_shared_session() -> aiohttp.ClientSession:
+    global _shared_session
+    if _shared_session is None or _shared_session.closed:
+        _shared_session = aiohttp.ClientSession()
+    return _shared_session
 
 # Estado global del error-limit de ESI (compartido por todas las llamadas de
 # este módulo, no por request). ESI manda X-Esi-Error-Limit-Remain/-Reset en
@@ -88,27 +97,27 @@ async def fetch_json(url: str, params: dict | None = None) -> dict | list | None
     if url.startswith(ESI_BASE):
         await _wait_for_esi_error_budget()
 
-    async with aiohttp.ClientSession() as session:
-        async with session.get(url, params=params, headers=DEFAULT_HEADERS, timeout=20) as response:
-            _update_esi_error_limit(response.headers)
-            if response.status == 420:
-                body = await response.text()
-                logger.warning(
-                    "ESI error-limited (420) — cupo de errores agotado: %s %s response=%s",
-                    url, params, body[:200],
-                )
-                return None
-            if response.status != 200:
-                body = await response.text()
-                logger.warning(
-                    "EVE API request failed: %s %s status=%s response=%s",
-                    url,
-                    params,
-                    response.status,
-                    body[:200],
-                )
-                return None
-            return await response.json()
+    session = await get_shared_session()
+    async with session.get(url, params=params, headers=DEFAULT_HEADERS, timeout=20) as response:
+        _update_esi_error_limit(response.headers)
+        if response.status == 420:
+            body = await response.text()
+            logger.warning(
+                "ESI error-limited (420) — cupo de errores agotado: %s %s response=%s",
+                url, params, body[:200],
+            )
+            return None
+        if response.status != 200:
+            body = await response.text()
+            logger.warning(
+                "EVE API request failed: %s %s status=%s response=%s",
+                url,
+                params,
+                response.status,
+                body[:200],
+            )
+            return None
+        return await response.json()
 
 
 async def post_json(url: str, json_body) -> dict | list | None:
@@ -120,24 +129,24 @@ async def post_json(url: str, json_body) -> dict | list | None:
     if url.startswith(ESI_BASE):
         await _wait_for_esi_error_budget()
 
-    async with aiohttp.ClientSession() as session:
-        async with session.post(url, json=json_body, headers=DEFAULT_HEADERS, timeout=20) as response:
-            _update_esi_error_limit(response.headers)
-            if response.status == 420:
-                body = await response.text()
-                logger.warning(
-                    "ESI error-limited (420) — cupo de errores agotado: %s body=%s response=%s",
-                    url, json_body, body[:200],
-                )
-                return None
-            if response.status != 200:
-                body = await response.text()
-                logger.warning(
-                    "EVE API POST request failed: %s body=%s status=%s response=%s",
-                    url, json_body, response.status, body[:200],
-                )
-                return None
-            return await response.json()
+    session = await get_shared_session()
+    async with session.post(url, json=json_body, headers=DEFAULT_HEADERS, timeout=20) as response:
+        _update_esi_error_limit(response.headers)
+        if response.status == 420:
+            body = await response.text()
+            logger.warning(
+                "ESI error-limited (420) — cupo de errores agotado: %s body=%s response=%s",
+                url, json_body, body[:200],
+            )
+            return None
+        if response.status != 200:
+            body = await response.text()
+            logger.warning(
+                "EVE API POST request failed: %s body=%s status=%s response=%s",
+                url, json_body, response.status, body[:200],
+            )
+            return None
+        return await response.json()
 
 
 async def search_item_type(item_name: str) -> int | None:
@@ -322,47 +331,36 @@ async def fetch_market_orders(type_id: int, region_id: int, order_type: str) -> 
         "type_id": type_id,
     }
 
-    async with aiohttp.ClientSession() as session:
-        async def get_page(page: int) -> tuple[list | None, int]:
-            await _wait_for_esi_error_budget()
-            params = {**base_params, "page": page}
-            async with session.get(url, params=params, headers=DEFAULT_HEADERS, timeout=20) as response:
-                _update_esi_error_limit(response.headers)
-                if response.status != 200:
-                    body = await response.text()
-                    logger.warning(
-                        "EVE API request failed: %s %s status=%s response=%s",
-                        url, params, response.status, body[:200],
-                    )
-                    return None, 1
-                data = await response.json()
-                total_pages = int(response.headers.get("X-Pages", "1"))
-                return data, total_pages
+    session = await get_shared_session()
 
-        first_page, total_pages = await get_page(1)
-        if first_page is None:
-            return None
-        if total_pages <= 1:
-            return first_page
+    async def get_page(page: int) -> tuple[list | None, int]:
+        await _wait_for_esi_error_budget()
+        params = {**base_params, "page": page}
+        async with session.get(url, params=params, headers=DEFAULT_HEADERS, timeout=20) as response:
+            _update_esi_error_limit(response.headers)
+            if response.status != 200:
+                body = await response.text()
+                logger.warning(
+                    "EVE API request failed: %s %s status=%s response=%s",
+                    url, params, response.status, body[:200],
+                )
+                return None, 1
+            data = await response.json()
+            total_pages = int(response.headers.get("X-Pages", "1"))
+            return data, total_pages
 
-        orders = list(first_page)
-        rest = await asyncio.gather(*(get_page(page) for page in range(2, total_pages + 1)))
-        for page_data, _ in rest:
-            if page_data:
-                orders.extend(page_data)
-        return orders
+    first_page, total_pages = await get_page(1)
+    if first_page is None:
+        return None
+    if total_pages <= 1:
+        return first_page
 
-
-async def fetch_zkill_recent(corp_id: int, limit: int = 25) -> list | None:
-    """
-    Obtiene los killmails más recientes de una corporación desde zKillboard.
-    corp_id: ID de la corporación en EVE (configurado en config.py como EVE_CORP_ID).
-    limit: cuántos killmails traer por consulta (máximo recomendado por zKillboard: 25).
-    Ojo: zKillboard tiene rate limit — no llamar más de 1 vez por minuto.
-    Lo usa cogs/zkill.py en su tarea de polling programado con APScheduler.
-    """
-    url = f"https://zkillboard.com/api/kills/corporationID/{corp_id}/limit/{limit}/"
-    return await fetch_json(url)
+    orders = list(first_page)
+    rest = await asyncio.gather(*(get_page(page) for page in range(2, total_pages + 1)))
+    for page_data, _ in rest:
+        if page_data:
+            orders.extend(page_data)
+    return orders
 
 
 async def get_esi_name(entity_id: int, entity_type: str) -> str:

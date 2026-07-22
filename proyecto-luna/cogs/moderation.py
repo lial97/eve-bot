@@ -52,6 +52,45 @@ class Moderation(commands.Cog):
         """
         await LoggingService.log_action(self.bot, guild, admin=admin, embed=embed)
 
+    async def _check_moderation_hierarchy(
+        self,
+        interaction: discord.Interaction,
+        member: discord.Member,
+        verb: str,
+        bot_permission: str,
+        permission_label: str,
+    ) -> bool:
+        """
+        Valida jerarquía de roles (invocador vs. objetivo, bot vs. objetivo) y el
+        permiso propio del bot antes de kick/ban/softban/timeout — los 4 comandos
+        repetían este mismo bloque de 3 checks copy-pasteado. Si algo falla, ya
+        respondió el mensaje de error correspondiente; el caller debe retornar
+        sin hacer nada más.
+
+        verb: infinitivo para los mensajes ("expulsar", "banear", "silenciar").
+        bot_permission: atributo de discord.Permissions a chequear (ej. "kick_members").
+        permission_label: texto para "No tengo permiso para {permission_label}."
+        """
+        if member.top_role >= interaction.user.top_role:
+            await interaction.response.send_message(
+                f"No puedes {verb} a alguien con un rol igual o superior al tuyo.", ephemeral=True
+            )
+            return False
+
+        if member.top_role >= interaction.guild.me.top_role:
+            await interaction.response.send_message(
+                f"No puedo {verb} a este usuario porque tiene un rol superior o igual al mío.", ephemeral=True
+            )
+            return False
+
+        if not getattr(interaction.guild.me.guild_permissions, bot_permission):
+            await interaction.response.send_message(
+                f"No tengo permiso para {permission_label}.", ephemeral=True
+            )
+            return False
+
+        return True
+
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
         """
@@ -442,16 +481,7 @@ class Moderation(commands.Cog):
     @app_commands.checks.has_permissions(kick_members=True)
     async def kick(self, interaction: discord.Interaction, member: discord.Member, reason: str = "Sin razón"):
         """Slash command: /kick @usuario [motivo]"""
-        if member.top_role >= interaction.user.top_role:
-            await interaction.response.send_message("No puedes expulsar a alguien con un rol igual o superior al tuyo.", ephemeral=True)
-            return
-
-        if member.top_role >= interaction.guild.me.top_role:
-            await interaction.response.send_message("No puedo expulsar a este usuario porque tiene un rol superior o igual al mío.", ephemeral=True)
-            return
-
-        if not interaction.guild.me.guild_permissions.kick_members:
-            await interaction.response.send_message("No tengo permiso para expulsar miembros.", ephemeral=True)
+        if not await self._check_moderation_hierarchy(interaction, member, "expulsar", "kick_members", "expulsar miembros"):
             return
 
         try:
@@ -473,16 +503,7 @@ class Moderation(commands.Cog):
     @app_commands.checks.has_permissions(ban_members=True)
     async def ban(self, interaction: discord.Interaction, member: discord.Member, reason: str = "Sin razón", delete_message_days: int = 0):
         """Slash command: /ban @usuario [motivo]"""
-        if member.top_role >= interaction.user.top_role:
-            await interaction.response.send_message("No puedes banear a alguien con un rol igual o superior al tuyo.", ephemeral=True)
-            return
-
-        if member.top_role >= interaction.guild.me.top_role:
-            await interaction.response.send_message("No puedo banear a este usuario porque tiene un rol superior o igual al mío.", ephemeral=True)
-            return
-
-        if not interaction.guild.me.guild_permissions.ban_members:
-            await interaction.response.send_message("No tengo permiso para banear miembros.", ephemeral=True)
+        if not await self._check_moderation_hierarchy(interaction, member, "banear", "ban_members", "banear miembros"):
             return
 
         try:
@@ -504,16 +525,7 @@ class Moderation(commands.Cog):
     @app_commands.checks.has_permissions(ban_members=True)
     async def softban(self, interaction: discord.Interaction, member: discord.Member, reason: str = "Sin razón"):
         """Slash command: /softban @usuario [motivo]"""
-        if member.top_role >= interaction.user.top_role:
-            await interaction.response.send_message("No puedes banear a alguien con un rol igual o superior al tuyo.", ephemeral=True)
-            return
-
-        if member.top_role >= interaction.guild.me.top_role:
-            await interaction.response.send_message("No puedo banear a este usuario porque tiene un rol superior o igual al mío.", ephemeral=True)
-            return
-
-        if not interaction.guild.me.guild_permissions.ban_members:
-            await interaction.response.send_message("No tengo permiso para banear miembros.", ephemeral=True)
+        if not await self._check_moderation_hierarchy(interaction, member, "banear", "ban_members", "banear miembros"):
             return
 
         try:
@@ -557,16 +569,9 @@ class Moderation(commands.Cog):
     @app_commands.describe(minutes="Minutos de duración")
     async def timeout(self, interaction: discord.Interaction, member: discord.Member, minutes: int, reason: str = "Sin razón"):
         """Slash command: /timeout @usuario <minutos> [motivo]"""
-        if member.top_role >= interaction.user.top_role:
-            await interaction.response.send_message("No puedes mutear a alguien con un rol igual o superior al tuyo.", ephemeral=True)
-            return
-
-        if member.top_role >= interaction.guild.me.top_role:
-            await interaction.response.send_message("No puedo silenciar a este usuario porque tiene un rol superior o igual al mío.", ephemeral=True)
-            return
-
-        if not interaction.guild.me.guild_permissions.moderate_members:
-            await interaction.response.send_message("No tengo permiso para aplicar tiempo muerto a miembros.", ephemeral=True)
+        if not await self._check_moderation_hierarchy(
+            interaction, member, "silenciar", "moderate_members", "aplicar tiempo muerto a miembros"
+        ):
             return
 
         try:
@@ -587,12 +592,27 @@ class Moderation(commands.Cog):
     @app_commands.command(name="purge", description="Elimina una cantidad de mensajes de un canal")
     @app_commands.default_permissions(manage_messages=True)
     @app_commands.checks.has_permissions(manage_messages=True)
-    @app_commands.describe(amount="Cantidad de mensajes a eliminar")
+    @app_commands.describe(amount="Cantidad de mensajes a eliminar (1-500)")
     async def purge(self, interaction: discord.Interaction, amount: int):
         """Slash command: /purge <cantidad>"""
+        if not 1 <= amount <= 500:
+            await interaction.response.send_message("La cantidad debe estar entre 1 y 500.", ephemeral=True)
+            return
+
+        if not interaction.guild.me.guild_permissions.manage_messages:
+            await interaction.response.send_message("No tengo permiso para eliminar mensajes en este canal.", ephemeral=True)
+            return
+
         await interaction.response.defer(ephemeral=True)
-        deleted = await interaction.channel.purge(limit=amount)
-        
+        try:
+            deleted = await interaction.channel.purge(limit=amount)
+        except discord.Forbidden:
+            await interaction.followup.send("No pude eliminar mensajes. Verifica mis permisos en este canal.", ephemeral=True)
+            return
+        except discord.HTTPException as e:
+            await interaction.followup.send(f"Error al eliminar mensajes: {e}", ephemeral=True)
+            return
+
         embed = discord.Embed(
             title="Canal Limpiado",
             description=f"**Canal:** {interaction.channel.mention}\n**Mensajes eliminados:** {len(deleted)}\n**Moderador:** {interaction.user.mention}",
@@ -605,10 +625,29 @@ class Moderation(commands.Cog):
     @app_commands.command(name="slowmode", description="Establece el modo lento en un canal")
     @app_commands.default_permissions(manage_channels=True)
     @app_commands.checks.has_permissions(manage_channels=True)
+    @app_commands.describe(seconds="Segundos de espera entre mensajes (0-21600, el máximo que permite Discord)")
     async def slowmode(self, interaction: discord.Interaction, seconds: int):
         """Slash command: /slowmode <segundos>"""
-        await interaction.channel.edit(slowmode_delay=seconds)
-        
+        if not 0 <= seconds <= 21600:
+            await interaction.response.send_message(
+                "Los segundos deben estar entre 0 (desactivado) y 21600 (6 horas, el máximo de Discord).",
+                ephemeral=True,
+            )
+            return
+
+        if not interaction.guild.me.guild_permissions.manage_channels:
+            await interaction.response.send_message("No tengo permiso para editar este canal.", ephemeral=True)
+            return
+
+        try:
+            await interaction.channel.edit(slowmode_delay=seconds)
+        except discord.Forbidden:
+            await interaction.response.send_message("No pude cambiar el modo lento. Verifica mis permisos en este canal.", ephemeral=True)
+            return
+        except discord.HTTPException as e:
+            await interaction.response.send_message(f"Error al cambiar el modo lento: {e}", ephemeral=True)
+            return
+
         embed = discord.Embed(
             title="Modo Lento Actualizado",
             description=f"**Canal:** {interaction.channel.mention}\n**Segundos:** {seconds}\n**Moderador:** {interaction.user.mention}",

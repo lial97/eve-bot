@@ -195,6 +195,14 @@ async def on_guild_remove(guild: discord.Guild):
 async def main():
     """Punto de entrada: inicializa DB, carga módulos activos y arranca el bot."""
 
+    if not DISCORD_TOKEN:
+        # Sin este chequeo, bot.start(None) fallaba dentro de discord.py/aiohttp
+        # con un traceback genérico que no menciona el .env para nada.
+        raise SystemExit(
+            "DISCORD_TOKEN no está configurado. Revisa que exista en el .env "
+            "de proyecto-luna/ (o en las variables de entorno del servicio)."
+        )
+
     # Crea las tablas en SQLite si no existen todavía.
     # Si la DB ya existe, init_db() no la sobreescribe.
     await asyncio.to_thread(init_db)

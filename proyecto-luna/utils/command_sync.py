@@ -126,11 +126,16 @@ async def sync_guild_commands(bot, guild) -> bool:
             if await asyncio.to_thread(is_module_enabled, guild.id, module_name):
                 continue  # Módulo activo: sus comandos se quedan tal cual
 
-            logger.info("[sync-debug] %s: módulo '%s' desactivado, buscando sus comandos...", guild.name, module_name)
+            # [sync-debug] a nivel DEBUG a propósito: son varias líneas por
+            # módulo/comando en cada sync (arranque, join, toggle) — a INFO
+            # generaban ruido significativo en el log de producción. Para
+            # verlas de nuevo (ej. diagnosticando un problema puntual de
+            # sync), subir el nivel de logging a DEBUG temporalmente.
+            logger.debug("[sync-debug] %s: módulo '%s' desactivado, buscando sus comandos...", guild.name, module_name)
             for cog_name in cog_names:
                 cog = bot.get_cog(cog_name)
                 if cog is None:
-                    logger.info("[sync-debug]   cog '%s' NO encontrado (bot.get_cog devolvió None)", cog_name)
+                    logger.debug("[sync-debug]   cog '%s' NO encontrado (bot.get_cog devolvió None)", cog_name)
                     continue
                 # get_app_commands() omite el grupo raíz de GroupCog (parent != None
                 # en los hijos). Hay que incluir cog.app_command para quitar /social etc.
@@ -138,10 +143,10 @@ async def sync_guild_commands(bot, guild) -> bool:
                 root_group = getattr(cog, "app_command", None)
                 if root_group is not None and root_group not in app_cmds:
                     app_cmds.append(root_group)
-                logger.info("[sync-debug]   cog '%s' encontrado, comandos: %s", cog_name, [c.name for c in app_cmds])
+                logger.debug("[sync-debug]   cog '%s' encontrado, comandos: %s", cog_name, [c.name for c in app_cmds])
                 for command in app_cmds:
                     removed = bot.tree.remove_command(command.name, guild=guild)
-                    logger.info(
+                    logger.debug(
                         "[sync-debug]     remove_command('%s') -> %s",
                         command.name,
                         "OK" if removed else "NO ENCONTRADO EN EL ÁRBOL DEL GUILD",
@@ -153,7 +158,7 @@ async def sync_guild_commands(bot, guild) -> bool:
             if OWNER_GUILD_ID is not None and guild.id == OWNER_GUILD_ID:
                 continue
             removed = bot.tree.remove_command(command_name, guild=guild)
-            logger.info(
+            logger.debug(
                 "[sync-debug] %s: owner-only '%s' -> %s",
                 guild.name,
                 command_name,
@@ -161,7 +166,7 @@ async def sync_guild_commands(bot, guild) -> bool:
             )
 
         synced = await bot.tree.sync(guild=guild)
-        logger.info(
+        logger.debug(
             "[sync-debug] %s: sync final subió %d comandos: %s",
             guild.name,
             len(synced),

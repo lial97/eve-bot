@@ -78,7 +78,15 @@ class Welcome(commands.Cog):
         mensaje = self.format_welcome_message(raw_message, member)
 
         try:
-            await canal.send(mensaje)
+            # allowed_mentions bloquea @everyone/@here y menciones de rol —
+            # {user} sigue funcionando (mención del miembro nuevo) porque
+            # users=True, pero un admin que ponga "@everyone" o "@rol" a mano
+            # en el mensaje personalizado ya no dispara mass-ping en cada
+            # ingreso.
+            await canal.send(
+                mensaje,
+                allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=True),
+            )
         except Exception as e:
             print(f"ERROR enviando mensaje de bienvenida: {e}")
 

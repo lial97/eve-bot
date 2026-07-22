@@ -22,8 +22,9 @@ logger = logging.getLogger(__name__)
 
 class Zkill(commands.Cog):
     """
-    Módulo avanzado de zKillboard con soporte para Websockets, listas de seguimiento múltiples
-    y enriquecimiento de datos vía ESI.
+    Módulo avanzado de zKillboard: consume killmails casi en tiempo real vía R2Z2
+    (polling — el websocket de zKillboard quedó abandonado, ver run_killstream),
+    con listas de seguimiento múltiples y enriquecimiento de datos vía ESI.
     """
 
     def __init__(self, bot):
@@ -91,7 +92,24 @@ class Zkill(commands.Cog):
                                            timeout=aiohttp.ClientTimeout(total=15)) as resp:
                         if resp.status == 200:
                             error_backoff = 5  # respuesta exitosa: resetear backoff de errores
-                            data = await resp.json()
+                            try:
+                                data = await resp.json()
+                            except (ValueError, aiohttp.ContentTypeError) as e:
+                                # JSON corrupto para ESTE número de secuencia puntual —
+                                # no es un problema de red, es un dato malo de zKillboard
+                                # para este killmail específico. Antes esto caía en el
+                                # except genérico de más abajo, que aplica backoff y NO
+                                # avanza sequence: un solo payload corrupto podía trabar
+                                # el consumo de killmails nuevas hasta por 300s. Acá se
+                                # loguea distinto y se avanza igual (se pierde esa
+                                # killmail puntual, pero el stream sigue fluyendo).
+                                logger.warning(
+                                    "R2Z2: JSON corrupto en secuencia %s (%s: %s); se omite y se avanza.",
+                                    sequence, type(e).__name__, e,
+                                )
+                                sequence += 1
+                                await asyncio.sleep(0.1)
+                                continue
 
                             kill_id = data.get("killmail_id")
                             zkb = data.get("zkb", {})
@@ -226,9 +244,16 @@ class Zkill(commands.Cog):
             any_loss = any(matches)
             any_kill = any(not m for m in matches)
 
-            if any_loss and not config.zkill_show_losses:
-                continue
-            if any_kill and not config.zkill_show_kills and not any_loss:
+            # Si la misma killmail matchea a la vez un loss Y un kill de la
+            # watchlist de este guild (ej. "MiCorp" como víctima y "Enemiga"
+            # como atacante), hay que mostrarla si CUALQUIERA de los dos tipos
+            # está habilitado — no alcanza con mirar el loss solo. Antes, el
+            # primer `if` cortaba con `continue` en cuanto había un loss y
+            # show_losses estaba en False, aunque el match de tipo kill (con
+            # show_kills en True) debería haber mostrado igual la notificación.
+            show_for_kill = any_kill and config.zkill_show_kills
+            show_for_loss = any_loss and config.zkill_show_losses
+            if not show_for_kill and not show_for_loss:
                 continue
 
             channel = guild.get_channel(config.killmails_channel)
@@ -274,7 +299,7 @@ class Zkill(commands.Cog):
         embed.add_field(name="Valor", value=format_isk(value), inline=True)
         embed.add_field(name="Atacantes", value=str(attackers_count), inline=True)
 
-        embed.set_footer(text=f"ID: {kill_id} | zKillboard Websocket")
+        embed.set_footer(text=f"ID: {kill_id} | zKillboard R2Z2")
 
         await channel.send(embed=embed)
 

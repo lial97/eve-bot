@@ -58,6 +58,10 @@ FFMPEG_OPTIONS = {
     "options": "-vn",
 }
 
+# Tope de canciones en cola por servidor — sin esto, un usuario puede encolar
+# /play en bucle y llenar MUSIC_CACHE_DIR de descargas sin ningún límite.
+MAX_QUEUE_SIZE = 25
+
 
 class Music(commands.Cog):
     """
@@ -152,72 +156,31 @@ class Music(commands.Cog):
         except OSError:
             pass
 
-    async def _start_playback(self, interaction: discord.Interaction):
+    async def _advance_queue(
+        self,
+        interaction: discord.Interaction,
+        log_title: str,
+        actor: discord.abc.User | None = None,
+    ) -> None:
         """
-        Inicia la reproducción del primer item de la cola.
-        Se llama solo cuando el bot NO está reproduciendo nada (/play inicial).
-        El callback after_play usa run_coroutine_threadsafe porque after es una
-        función síncrona que discord.py llama desde el hilo del AudioPlayer, no
-        desde el hilo del event loop — no puede hacer await directamente, y
-        programar la corrutina con loop.create_task() desde otro hilo no es seguro.
-        """
-        if interaction.guild is None:
-            return
+        Reproduce el siguiente item de la cola y encadena automáticamente el
+        que sigue después vía el callback after_play. Compartido por /play
+        (primera canción) y por el propio after_play (siguiente canción tras
+        cada corte) — antes eran dos copias casi idénticas (_start_playback y
+        _play_next) que ya habían divergido: una pasaba actor= al log de
+        LoggingService, la otra no.
 
-        queue = self._get_queue(interaction.guild.id)
-        if not queue:
-            return
-
-        voice_client = interaction.guild.voice_client
-        if voice_client is None:
-            return
-
-        text_channel = interaction.channel
-        song = queue.pop(0)
-        source = discord.FFmpegPCMAudio(song["file_path"], **FFMPEG_OPTIONS)
-
-        def after_play(error):
-            # after_play corre en el hilo del reproductor de audio de discord.py
-            # (AudioPlayer), NO en el hilo del event loop de asyncio. loop.create_task()
-            # solo es seguro llamarlo desde el hilo del loop; desde otro hilo puede
-            # correr en carrera con el propio scheduler del loop. run_coroutine_threadsafe
-            # es la forma correcta de programar una corrutina desde un hilo externo.
-            if error and text_channel is not None:
-                asyncio.run_coroutine_threadsafe(
-                    text_channel.send(f"Error al reproducir la canción: {error}"), self.bot.loop
-                )
-            self._cleanup_file(song.get("file_path"))
-            asyncio.run_coroutine_threadsafe(self._play_next(interaction), self.bot.loop)
-
-        voice_client.play(source, after=after_play)
-        if text_channel is not None:
-            await text_channel.send(f"Reproduciendo ahora: **{song['title']}**")
-
-        await LoggingService.log_action(
-            self.bot, interaction.guild,
-            "Música · Reproducción iniciada",
-            f"**{song['title']}**",
-            discord.Color.purple(),
-            actor=interaction.user,
-            fields={"Enlace": LoggingService.format_link("YouTube", song.get("webpage_url"))},
-        )
-
-    async def _play_next(self, interaction: discord.Interaction):
-        """
-        Avanza al siguiente item en la cola al terminar la canción actual.
-        Se llama automáticamente desde el callback after_play de FFmpeg.
-        Si la cola está vacía, el bot inicia un temporizador de 5 minutos para desconectarse.
+        Si la cola está vacía, programa la desconexión automática por
+        inactividad en vez de reproducir.
         """
         if interaction.guild is None:
             return
 
         queue = self._get_queue(interaction.guild.id)
         if not queue:
-            # Si la cola está vacía, iniciamos el temporizador de desconexión
             self.bot.loop.create_task(self._schedule_disconnect(interaction))
             return
 
-        # Si hay canciones, nos aseguramos de que no haya una tarea de desconexión pendiente
         self._cancel_disconnect_task(interaction.guild.id)
         voice_client = interaction.guild.voice_client
         if voice_client is None:
@@ -238,7 +201,9 @@ class Music(commands.Cog):
                     text_channel.send(f"Error al reproducir la canción: {error}"), self.bot.loop
                 )
             self._cleanup_file(song.get("file_path"))
-            asyncio.run_coroutine_threadsafe(self._play_next(interaction), self.bot.loop)
+            asyncio.run_coroutine_threadsafe(
+                self._advance_queue(interaction, "Música · Siguiente en cola"), self.bot.loop
+            )
 
         voice_client.play(source, after=after_play)
         if text_channel is not None:
@@ -246,9 +211,10 @@ class Music(commands.Cog):
 
         await LoggingService.log_action(
             self.bot, interaction.guild,
-            "Música · Siguiente en cola",
+            log_title,
             f"**{song['title']}**",
             discord.Color.purple(),
+            actor=actor,
             fields={"Enlace": LoggingService.format_link("YouTube", song.get("webpage_url"))},
         )
 
@@ -331,6 +297,30 @@ class Music(commands.Cog):
                 else:
                     await interaction.response.send_message(msg, ephemeral=True)
                 return None
+        except discord.ClientException:
+            # "Already connected to a voice channel" — el bot tiene un
+            # VoiceClient colgado para este guild (típicamente una desconexión
+            # previa que no limpió bien el estado interno de discord.py, no
+            # un problema de red). Forzamos la desconexión de ese VoiceClient
+            # viejo y reintentamos una vez.
+            stale = interaction.guild.voice_client if interaction.guild else None
+            if stale is not None:
+                try:
+                    await stale.disconnect(force=True)
+                except Exception:
+                    pass
+            try:
+                return await channel.connect(self_deaf=True)
+            except (asyncio.TimeoutError, discord.ClientException):
+                msg = (
+                    "No pude conectarme al canal de voz (conflicto con una conexión anterior). "
+                    "Intenta el comando de nuevo en un momento."
+                )
+                if interaction.response.is_done():
+                    await interaction.followup.send(msg, ephemeral=True)
+                else:
+                    await interaction.response.send_message(msg, ephemeral=True)
+                return None
 
     @app_commands.command(name="join", description="Conecta el bot al canal de voz del usuario")
     async def join(self, interaction: discord.Interaction):
@@ -392,6 +382,13 @@ class Music(commands.Cog):
         # Diferimos la respuesta porque descargar el audio puede tardar más de 3 segundos
         await interaction.response.defer()
 
+        if len(self._get_queue(interaction.guild.id)) >= MAX_QUEUE_SIZE:
+            await interaction.followup.send(
+                f"La cola ya tiene el máximo de {MAX_QUEUE_SIZE} canciones. Esperá a que avance antes de agregar más.",
+                ephemeral=True,
+            )
+            return
+
         voice_client = interaction.guild.voice_client
         if voice_client is None:
             voice_client = await self._connect_voice(interaction)
@@ -425,7 +422,7 @@ class Music(commands.Cog):
         await status_msg.edit(content=f"✅ Añadido a la cola: **{song['title']}**")
 
         if not voice_client.is_playing():
-            await self._start_playback(interaction)
+            await self._advance_queue(interaction, "Música · Reproducción iniciada", actor=interaction.user)
 
     @app_commands.command(name="skip", description="Salta la canción actual")
     async def skip(self, interaction: discord.Interaction):

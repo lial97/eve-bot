@@ -111,9 +111,12 @@ class LoggingService:
         admin_logs_id = config.admin_logs_channel
         sent_to_admin = await get_and_send(admin_logs_id)
 
+        # Enviar también a mod_logs si: no es un log admin-only (not admin), o si
+        # sí lo es pero admin_logs falló/no está configurado (fallback). Antes esto
+        # eran dos "if" separados que en el caso admin=True + sent_to_admin=False
+        # evaluaban AMBOS a verdadero — el mismo log se mandaba dos veces a
+        # mod_logs. Con una sola condición que ya cubre los dos casos, no hay
+        # forma de que se dispare dos veces.
         mod_logs_id = config.mod_logs_channel
-        if mod_logs_id and (not admin or not sent_to_admin) and mod_logs_id != admin_logs_id:
-            await get_and_send(mod_logs_id)
-
-        if admin and not sent_to_admin and mod_logs_id and mod_logs_id != admin_logs_id:
+        if mod_logs_id and mod_logs_id != admin_logs_id and (not admin or not sent_to_admin):
             await get_and_send(mod_logs_id)

@@ -7,6 +7,106 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-22 (quinta) — Resueltos los 33 hallazgos de severidad media/baja de la auditoría (100% cerrada)
+
+### Motivo
+
+Última tanda de la auditoría completa iniciada en la entrada "(octava)" del
+21 de julio: los 9 hallazgos de severidad alta ya se habían resuelto (ronda
+"(novena)"); esta entrada cierra los 33 restantes (23 media, 10 baja) — la
+auditoría completa queda 100% resuelta. Se avanzó por las mismas 4 áreas de
+la auditoría original, archivo por archivo, con verificación real (no solo
+lectura de código) en cada uno: `py_compile` del proyecto completo tras cada
+tanda, y pruebas funcionales dirigidas para cada bug de lógica (reproduciendo
+la carrera, el bug de matching, etc. contra una DB temporal o con objetos
+simulados) — no solo los fixes triviales de estilo/limpieza.
+
+---
+
+### 2.1 — Núcleo e infraestructura (10 hallazgos)
+
+| Hallazgo | Fix |
+|----------|-----|
+| `lru_cache` cachea el objeto `GuildConfig` mutable (trampa de diseño) | `_guild_config_cache` pasó de `@lru_cache` a un `OrderedDict` manual con `session.expunge()` + docstring de advertencia explícita: nunca mutar el objeto devuelto, todo pasa por `update_guild_config`. Verificado: ningún código del repo mutaba el objeto cacheado directamente (grep). |
+| `update_guild_config` invalidaba el caché de TODOS los guilds | Mismo `OrderedDict` de arriba: ahora reemplaza solo la entrada de ESE guild (`_cache_guild_config`), no vacía el resto. Probado: actualizar guild A no toca el objeto cacheado de B. |
+| `add_social_subscription` sin capturar `IntegrityError` (misma carrera que `toggle_guild_module` ya resolvía) | Mismo patrón try/commit/except IntegrityError/rollback/releer. Probado: 30 intentos concurrentes de la MISMA cuenta → 0 errores, 1 sola fila. |
+| `remove_social_subscription` sin escapar `%`/`_` en `ilike()` | Nuevo `_escape_like()`. Probado: buscar `"test_2"` ya no borra por accidente `"testX2"`. |
+| `int()` sin manejo de error en `OWNER_ID`/`OWNER_IDS`/`OWNER_GUILD_ID`/`EVE_CORP_ID`/`NEW_ACCOUNT_DAYS`/`INACTIVITY_DAYS` | Nuevo `_parse_int_env(var_name, valor)` con mensaje claro ("La variable de entorno X debe ser un número entero..."). Probado: `OWNER_ID=no-es-un-numero` da el mensaje esperado en vez de `ValueError` críptico. |
+| `DATABASE_PATH` relativa se resolvía contra el `cwd`, no `BASE_DIR` | `Path(DATABASE_PATH).resolve()` ahora solo si ya es absoluta; si es relativa, se une a `BASE_DIR` primero. Probado con `cwd=/tmp` y `DATABASE_PATH` relativa → resolvió correctamente contra `BASE_DIR`. |
+| Sin validar `DISCORD_TOKEN` antes de `bot.start()` | `main()` revienta con `SystemExit` y mensaje claro si falta. Probado. |
+| `[sync-debug]` a nivel `INFO` permanente (ruido en cada sync) | Bajado a `logger.debug` (6 líneas); comentario explica cómo subir el nivel para diagnosticar puntualmente. |
+| `except Exception: pass` silencioso en migraciones de `init_db()` | Ahora loguea con `logger.warning`/`logger.exception` salvo el caso esperado ("duplicate column" al reintentar un `ADD COLUMN` ya aplicado). |
+| Docstring de `describe_order_count` apunta a ruta vieja (`cogs/prices.py`) | Corregido a `cogs/eve_online/prices.py`. |
+
+### 2.2 — Administración y moderación (8 hallazgos)
+
+| Hallazgo | Fix |
+|----------|-----|
+| `logging_service.py`: log duplicado si `admin=True` y falta `admin_logs_channel` | Colapsados los dos `if` redundantes en uno solo que ya cubre ambos casos (`not admin` o `not sent_to_admin`). Probado: mismo escenario exacto del bug original → ahora 1 solo envío, no 2. |
+| Comentario en `moderation.py` desincronizado con el bug anterior | Se resolvió solo al arreglar `logging_service.py` — el comentario ya es correcto. |
+| ~110 líneas muertas en `cogs/admin.py`: `_show_config`/`_set_setting`/`_set_module` (comandos de prefijo que nunca existieron) + docstring de `Admin` que los documentaba | Eliminadas las 3 funciones y `_get_config_channel` (solo las usaba ese código muerto); docstring de `Admin` corregido a "solo slash commands". |
+| `ChannelTypeSelect`/`ChannelSelect`/`ChannelSelectView` nunca instanciados, duplicaban su propio `key_map` | Eliminado el clúster completo (111 líneas). |
+| `_set_setting.channel_keys`: tercera copia del mapeo tipo-canal→columna, ya le faltaba `"social"` | Resuelto al eliminar `_set_setting` (código muerto). |
+| kick/ban/softban/timeout: mismo bloque de 3 checks de jerarquía copy-pasteado 4 veces | Extraído a `_check_moderation_hierarchy(interaction, member, verb, bot_permission, permission_label)`. De paso se normalizó "mutear"/"silenciar" (timeout mezclaba ambos verbos en sus propios 2 mensajes). |
+| `purge`/`slowmode`: sin permiso propio del bot, sin try/except, sin límites de rango | `purge`: rango 1-500 + chequeo `manage_messages` + try/except Forbidden/HTTPException. `slowmode`: rango 0-21600 (máximo real de Discord) + chequeo `manage_channels` + try/except. |
+| `welcome.py`: mensaje de bienvenida sin `allowed_mentions` (mass-ping con `@everyone` a mano) | `AllowedMentions(everyone=False, roles=False, users=True)` — `{user}` (mención del miembro nuevo) sigue funcionando. |
+
+### 2.3 — EVE Online (8 hallazgos)
+
+| Hallazgo | Fix |
+|----------|-----|
+| **Bug de lógica confirmado:** si una killmail matchea loss Y kill del mismo guild, se perdía la notificación aunque el match de kill debiera mostrarse | `any_loss and not show_losses` → reemplazado por `show_for_kill = any_kill and show_kills`, `show_for_loss = any_loss and show_losses`, `if not show_for_kill and not show_for_loss: continue`. **Reproducido el escenario exacto** (loss de "MiCorp" + kill de "Enemiga", show_losses=False, show_kills=True) con `process_killmail` real: antes se habría perdido la notificación, ahora se envía. |
+| Footer/docstring de `zkill.py` seguían diciendo "Websocket" (mecanismo real: R2Z2) | Corregidos ambos. |
+| `fetch_zkill_recent` (docstring falsa sobre APScheduler) y `ZKILL_WS_URL`: código muerto | Eliminados. |
+| `fetch_json`/`post_json`/`fetch_market_orders`/`fetch_feed`: sesión aiohttp nueva por request | `get_shared_session()` en `utils/eve_api.py` (singleton perezoso), reutilizada también por `events_eve.py`. Probado en vivo contra ESI real: misma instancia de sesión entre `get_esi_name` y `fetch_market_orders`. |
+| `events_eve.py`: `sorted()` podía mezclar fechas tz-aware (parseadas con `%z`) y naive (`datetime.utcnow()` de fallback) → `TypeError` | Todo el archivo pasó a `datetime.now(timezone.utc)` (tz-aware). Probado con una lista mixta simulando el escenario exacto: ya no revienta. |
+| JSON corrupto en una secuencia R2Z2 puntual aplicaba el mismo backoff de red (hasta 300s) que un error de conexión, sin avanzar `sequence` | `except (ValueError, aiohttp.ContentTypeError)` separado alrededor de `resp.json()`: loguea distinto y avanza `sequence` igual (se pierde esa killmail puntual, el stream sigue). |
+| `/precio`: fetch de buy/sell secuencial | `asyncio.gather` en vez de dos `await` seguidos. |
+| `fit_advisor.py`: `except Exception: pass` sin loguear pese a que el propio comentario lo pedía | `logger.exception(...)`. |
+
+### 2.4 — Música e integraciones externas (7 hallazgos)
+
+| Hallazgo | Fix |
+|----------|-----|
+| `_start_playback`/`_play_next`: casi duplicados, ya divergidos (uno pasaba `actor=` al log, el otro no) | Unificados en `_advance_queue(interaction, log_title, actor=None)`. |
+| Sin límite de cola/descargas por servidor | `MAX_QUEUE_SIZE = 25`, chequeado en `/play` antes de descargar (no después). |
+| `prestige_service.add_prestige`: resolvía el mismo `member` dos veces + `except:` desnudo | `_resolve_member(guild, user_id)` compartido, `except discord.HTTPException`. Probado: `fetch_member` llamado 1 sola vez (antes 2), no 2. |
+| Baneo automático fallido (`discord.Forbidden`) desaparecía en silencio | Ahora `logger.warning` + `LoggingService.log_action` reportando el fallo. Probado: el log "Baneo automático FALLÓ" se emite. |
+| Redundancia confirmada entre `kick_api.py`/`twitch_api.py` (OAuth client-credentials) y `riot_api.py`/`pubg_api.py` (`_get` + traducción de status) | Nuevo `utils/api_common.py`: `ClientCredentialsToken` (Kick/Twitch) y `get_json()` (Riot/PUBG, con mensajes de error específicos por servicio vía `error_messages`). Probado: mensajes de error idénticos a los de antes, token OAuth funciona igual. |
+| `_connect_voice` solo reintentaba ante `TimeoutError` | Agregado `except discord.ClientException` (conexión de voz duplicada/colgada): fuerza `disconnect(force=True)` del `VoiceClient` viejo y reintenta una vez. |
+| `/prestigioup` sin tope superior | `MAX_PRESTIGIOUP_POINTS = 100.0`. |
+
+---
+
+### Verificación global
+
+1. `python -m py_compile` sobre los ~36 archivos `.py` del proyecto (incluye `utils/api_common.py`, nuevo) → sin errores, repetido después de cada tanda de cambios.
+2. Carga real de los 13 cogs/extensiones (11 módulos + `cogs.owner`, con `eve_online` ya habilitado globalmente) contra una instancia real de `commands.Bot`, sin conectar a Discord → sin errores, repetido varias veces durante la sesión.
+3. Pruebas funcionales dirigidas (no solo lectura de código) para cada bug de lógica real:
+   - Caché por-guild y invalidación selectiva (`update_guild_config`/`delete_guild_data`).
+   - Carrera de `add_social_subscription` con 30 llamadas concurrentes reales.
+   - Escape de comodines en `remove_social_subscription`.
+   - `_parse_int_env` con valor inválido.
+   - Resolución de `DATABASE_PATH` relativa contra `BASE_DIR` con `cwd` distinto.
+   - Bug de matching loss/kill de zKill, reproducido con `process_killmail` real y un bot/guild simulados.
+   - `sorted()` con fechas mixtas tz-aware/naive en `events_eve.py`.
+   - Sesión aiohttp compartida entre `get_esi_name` y `fetch_market_orders` contra ESI real.
+   - Doble resolución de member en `prestige_service.add_prestige` (conteo de llamadas a `fetch_member`) y reporte del baneo fallido.
+   - Mensajes de error de `riot_api`/`pubg_api` tras el refactor a `utils/api_common.py` (incluye status no mapeado → mensaje genérico correcto).
+
+### Archivos tocados
+
+`database.py`, `config.py`, `main.py`, `utils/command_sync.py`, `utils/helpers.py`, `services/logging_service.py`, `cogs/moderation.py`, `cogs/admin.py`, `cogs/welcome.py`, `cogs/eve_online/zkill.py`, `utils/eve_api.py`, `cogs/eve_online/events_eve.py`, `cogs/eve_online/prices.py`, `cogs/eve_online/fit_advisor.py`, `cogs/music.py`, `services/prestige_service.py`, `cogs/prestige.py`, `utils/api_common.py` (nuevo), `utils/twitch_api.py`, `utils/kick_api.py`, `utils/riot_api.py`, `utils/pubg_api.py`, `documentacion/historial/bitacora.md`.
+
+### Estado
+
+Los 42 hallazgos de la auditoría completa (entrada "octava" del 21 de julio)
+quedan resueltos al 100%: 9 altos (ronda "novena") + 33 medios/bajos (esta
+entrada). Implementado en working tree de `server-oracle`, pendiente de
+commit/push/pull/reinicio en Oracle.
+
+---
+
 ## 2026-07-22 (cuarta) — Diagnóstico en vivo en Oracle, `eve_online` global ON, log de zkill sin mensaje
 
 ### Motivo

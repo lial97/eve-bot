@@ -27,6 +27,7 @@ class PrestigeCog(commands.Cog):
     # Constantes de clase: cambiarlas aquí afecta todo el sistema de prestigio.
     REWARD_INTERVAL_MIN = 1                  # Tiempo mínimo entre recompensas por mensaje (minutos)
     REWARD_AMOUNT = 0.1                     # Puntos ganados por mensaje (dentro del intervalo)
+    MAX_PRESTIGIOUP_POINTS = 100.0           # Tope por invocación de /prestigioup — evita un salto arbitrario
 
     def __init__(self, bot):
         self.bot = bot
@@ -91,6 +92,13 @@ class PrestigeCog(commands.Cog):
         """
         if puntos <= 0:
             await interaction.response.send_message("La cantidad de puntos debe ser mayor a 0.", ephemeral=True)
+            return
+
+        if puntos > self.MAX_PRESTIGIOUP_POINTS:
+            await interaction.response.send_message(
+                f"La cantidad de puntos no puede superar {self.MAX_PRESTIGIOUP_POINTS:.0f} por invocación.",
+                ephemeral=True,
+            )
             return
 
         new_points = await PrestigeService.add_prestige(

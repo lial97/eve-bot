@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 import xml.etree.ElementTree as ET
 
 import aiohttp
@@ -7,6 +7,7 @@ import discord
 from discord.ext import commands, tasks
 
 from database import get_or_create_guild_config, is_module_enabled
+from utils.eve_api import get_shared_session
 
 # Dos URLs alternativas del RSS oficial de EVE Online.
 # Si la primera falla (HTTP != 200 o error de red), fetch_feed retorna [] y se intenta la siguiente.
@@ -85,12 +86,12 @@ class EventsEve(commands.Cog):
                 continue
 
             # Ordenamos por fecha para publicar en orden cronológico, no en el orden del RSS
-            for article in sorted(new_articles, key=lambda item: item.get("published", datetime.utcnow())):
+            for article in sorted(new_articles, key=lambda item: item.get("published", datetime.now(timezone.utc))):
                 embed = discord.Embed(
                     title=article.get("title", "Noticia EVE"),
                     description=article.get("description", "No hay descripción disponible."),
                     color=discord.Color.dark_blue(),
-                    timestamp=article.get("published", datetime.utcnow()),
+                    timestamp=article.get("published", datetime.now(timezone.utc)),
                     url=article.get("link"),
                 )
                 embed.set_footer(text="Noticia oficial de EVE Online")
@@ -101,18 +102,24 @@ class EventsEve(commands.Cog):
         Descarga y parsea un feed RSS de EVE Online. Retorna lista vacía en cualquier error.
         Usa xml.etree.ElementTree (stdlib) para parsear XML, sin dependencias extra.
         Formato de fecha esperado: "Mon, 01 Jan 2026 12:00:00 +0000" (RFC 2822).
-        Si el pubDate tiene un formato distinto, se usa datetime.utcnow() como fallback
-        para no descartar el artículo.
+        Si el pubDate tiene un formato distinto, se usa datetime.now(timezone.utc) como
+        fallback para no descartar el artículo. Tiene que ser tz-aware igual que el
+        resultado real de strptime con %z — mezclar aware y naive en el mismo sorted()
+        de arriba lanza TypeError ("can't compare offset-naive and offset-aware
+        datetimes") si algún artículo cae en este fallback y otros no.
         timeout=20 segundos evita que el bot se quede colgado si el servidor RSS no responde.
         """
-        async with aiohttp.ClientSession() as session:
-            try:
-                async with session.get(url, timeout=20) as response:
-                    if response.status != 200:
-                        return []
-                    raw = await response.text()
-            except aiohttp.ClientError:
-                return []
+        # Sesión compartida con utils/eve_api.py en vez de abrir una nueva por
+        # request — este método corre cada vez que se revisan noticias, no
+        # tiene sentido pagar el handshake TLS/DNS de nuevo cada vez.
+        session = await get_shared_session()
+        try:
+            async with session.get(url, timeout=20) as response:
+                if response.status != 200:
+                    return []
+                raw = await response.text()
+        except aiohttp.ClientError:
+            return []
 
         try:
             root = ET.fromstring(raw)
@@ -129,16 +136,19 @@ class EventsEve(commands.Cog):
             if pub_date:
                 try:
                     # Formato estándar de RSS: "Mon, 01 Jan 2026 12:00:00 +0000"
+                    # %z lo hace tz-aware (trae el offset) — el fallback de abajo
+                    # tiene que serlo también, ver el docstring de este método.
                     published = datetime.strptime(pub_date, "%a, %d %b %Y %H:%M:%S %z")
                 except ValueError:
-                    # Si EVE cambia el formato de fecha en el RSS, usamos utcnow() como fallback
-                    published = datetime.utcnow()
+                    # Si EVE cambia el formato de fecha en el RSS, usamos datetime.now(timezone.utc)
+                    # como fallback (tz-aware, igual que el resultado normal de strptime con %z).
+                    published = datetime.now(timezone.utc)
 
             items.append({
                 "title": title or "Noticia EVE",
                 "link": link or "",
                 "description": description or "",
-                "published": published or datetime.utcnow(),
+                "published": published or datetime.now(timezone.utc),
             })
 
         return items
