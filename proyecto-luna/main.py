@@ -14,7 +14,7 @@ BASE_DIR = Path(__file__).parent
 # config.py centraliza todos los IDs de canales, roles y el token del bot
 from config import DISCORD_TOKEN, MODULE_EXTENSIONS
 # database.py inicializa las tablas de SQLite al arrancar
-from database import init_db
+from database import init_db, delete_guild_data
 from utils.command_sync import clear_global_commands, sync_guild_commands
 # Reutiliza el mismo menú de módulos que /config module (cogs/admin.py) para
 # el asistente de bienvenida — ver send_module_setup_wizard() más abajo.
@@ -172,6 +172,24 @@ async def on_guild_join(guild: discord.Guild):
     """Cuando el bot entra a un servidor nuevo, registra sus comandos y ofrece elegir módulos."""
     await sync_guild_commands(bot, guild)
     await send_module_setup_wizard(guild)
+
+
+@bot.event
+async def on_guild_remove(guild: discord.Guild):
+    """
+    Cuando el bot es expulsado o sale de un servidor, borra toda su
+    configuración de la base (canales, roles, módulos activos, warnings,
+    watchlist de zkill, listas de automod, suscripciones sociales, actividad
+    de miembros, prestigio). Medida de higiene/seguridad: evita que quede
+    configuración de servidores donde el bot ya no está archivada
+    indefinidamente en la DB. Si el servidor reinvita al bot más adelante,
+    arranca desde cero — no recupera la configuración anterior.
+    """
+    try:
+        await asyncio.to_thread(delete_guild_data, guild.id)
+        logging.info("Datos de %s (%s) eliminados: el bot salió/fue expulsado del servidor.", guild.name, guild.id)
+    except Exception:
+        logging.exception("Error eliminando datos de %s (%s) tras salir del servidor.", guild.name, guild.id)
 
 
 async def main():

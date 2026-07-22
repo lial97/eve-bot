@@ -7,6 +7,122 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-22 (segunda) — Timeout de 5 min en el candado de sync + borrado de datos al expulsar el bot
+
+### Motivo
+
+Después de desplegar el guard de la entrada anterior, el usuario siguió
+viendo el warning `ya hay un sync en curso para SERVIDOR LUNA BOT — se omite
+este pedido` incluso **después de reiniciar el bot**. Esto exponía un efecto
+secundario no previsto del guard: mientras el intento original (el que había
+quedado esperando el backoff del 429) seguía vivo dentro de
+`await bot.tree.sync(guild=guild)`, el candado bloqueaba *cualquier* otra
+acción que tocara comandos para ese guild — `/togglemodulo`, `/config`,
+`/sync`, todo. El servidor quedó totalmente inconfigurable hasta que ese
+intento colgado terminara por su cuenta. El usuario terminó expulsando al
+bot de ese servidor. Pidió dos cosas: el timeout de 5 minutos que ya se
+había ofrecido en la ronda anterior, y que expulsar al bot borre toda la
+configuración de ese servidor de la base — "medida de seguridad" para no
+dejar datos huérfanos de servidores donde el bot ya no está.
+
+### 1. Timeout de 5 minutos en el candado de `sync_guild_commands`
+
+**Problema con el diseño anterior:** `_syncing_guilds` era un `set[int]` sin
+noción de tiempo — un guild quedaba en el set hasta que el `finally` de la
+llamada que lo puso ahí se ejecutara, sin importar cuánto tardara. Si esa
+llamada quedaba genuinamente colgada (backoff de 429 anormalmente largo,
+compuesto por reintentos previos a que existiera el guard), el guild
+quedaba bloqueado hasta el próximo reinicio del proceso — que fue
+exactamente lo que pasó.
+
+**Fix:** `_syncing_guilds` pasó de `set[int]` a `dict[int, tuple[float,
+int]]` — guarda cuándo empezó cada sync (`time.monotonic()`) y un token
+único (contador `itertools.count()`). Al pedir el candado:
+- Si hay uno y lleva menos de `_SYNC_LOCK_TIMEOUT_SECONDS` (300s = 5 min):
+  se bloquea igual que antes.
+- Si lleva más de 300s: se considera colgado, se loguea como warning
+  distinto (`"...se considera colgado, se libera el candado y se
+  reintenta"`) y se deja pasar el nuevo intento.
+
+**Condición de carrera que había que evitar:** si el intento viejo (colgado)
+finalmente termina *después* de que uno nuevo ya tomó el candado por
+timeout, su `finally` no debe borrar el candado del nuevo — si no, un
+tercer intento podría colarse mientras el segundo sigue en curso. Se
+resolvió guardando el candado propio en una variable local (`my_lock`, una
+tupla `(timestamp, token)`) y comparando por **identidad** (`is`) en el
+`finally`: solo se borra si `_syncing_guilds.get(guild.id) is my_lock`. Como
+cada intento crea su propia tupla nueva, la comparación por identidad nunca
+confunde el candado de un intento con el de otro, aunque coincida en
+contenido.
+
+**Verificación (pruebas directas, sin Discord real):**
+1. Candado reciente (0s) → bloquea, `sync_guild_commands` devuelve `False`.
+2. Candado con timestamp de hace 301s (> 300s) → se libera solo, el sync
+   corre y devuelve `True`.
+3. Simulado el caso de carrera (intento viejo termina tarde, después de que
+   uno nuevo ya tomó el candado) → el `finally` del viejo **no** borra el
+   candado del nuevo (confirmado comparando identidad de tupla).
+4. `python -m py_compile utils/command_sync.py` → sin errores.
+
+### 2. Borrado de configuración al expulsar/salir el bot de un servidor
+
+**Nuevo:** `database.py` gana `delete_guild_data(guild_id)`, que borra en
+una sola transacción todas las filas de ese `guild_id` en las 9 tablas
+por-servidor (`GuildConfig`, `GuildModule`, `Warning`, `ZkillWatchlist`,
+`AutoModList`, `SocialSubscription`, `SocialSeen`, `MemberActivity`,
+`Prestige` — listadas en `_GUILD_SCOPED_MODELS`, con nota en el código de
+que hay que agregar ahí cualquier modelo nuevo con `guild_id`) y limpia el
+caché de `get_or_create_guild_config`.
+
+`main.py` gana el handler `on_guild_remove(guild)` (junto a `on_guild_join`,
+que ya existía): llama a `delete_guild_data` vía `asyncio.to_thread` y
+loguea el resultado; si falla, lo loguea con `exception` sin tumbar el bot
+(mismo patrón que el resto de los event handlers de `main.py`).
+
+**Efecto práctico, para que quede documentado:** si un servidor expulsa al
+bot y luego lo reinvita, **no recupera nada** de su configuración anterior
+(canales, roles, warnings, prestigio, listas de automod, etc.) — arranca
+igual que un servidor nuevo, con el asistente de módulos de
+`send_module_setup_wizard` incluido. Es el comportamiento pedido
+explícitamente ("medida de seguridad"), pero vale tenerlo presente si en el
+futuro un servidor expulsa al bot por error esperando poder reinvitarlo sin
+perder nada.
+
+**Verificación:**
+1. `python -m py_compile` sobre `database.py`, `main.py` → sin errores.
+2. Prueba funcional contra una DB temporal con **dos servidores** (A y B):
+   se insertó una fila en cada una de las 7 tablas con datos relevantes
+   (`guild_config`, `guild_modules`, `warnings`, `zkill_watchlist`,
+   `automod_list`, `social_subscriptions`, `social_seen`) para ambos
+   guilds, se llamó `delete_guild_data(guild_A)`, y se confirmó: **cero**
+   filas restantes de A en las 9 tablas, y las de B **intactas** (mismo
+   conteo antes/después) — confirma que el filtro por `guild_id` no se
+   escapa a otros servidores.
+3. `import main` con el venv del proyecto → carga limpio, `on_guild_remove`
+   presente como atributo del módulo.
+
+### Archivos tocados
+
+| Archivo | Cambio |
+|---------|--------|
+| `utils/command_sync.py` | `_syncing_guilds` con timestamp + token; timeout de 5 min; liberación de candado segura ante condición de carrera |
+| `database.py` | `_GUILD_SCOPED_MODELS`, `delete_guild_data(guild_id)` |
+| `main.py` | `on_guild_remove` — borra datos del servidor al expulsar/salir el bot |
+| `documentacion/historial/bitacora.md` | Esta entrada |
+
+### Estado
+
+Implementado en working tree de `server-oracle`, pendiente de
+commit/push/pull/reinicio en Oracle. El servidor "SERVIDOR LUNA BOT" ya fue
+expulsado por el usuario durante el diagnóstico de este problema — si se
+reinvita, con este fix desplegado debería entrar limpio (sin config previa)
+y sincronizar sin arrastrar ningún candado ni rate-limit residual del
+incidente anterior (el candado en memoria se limpia con cualquier reinicio;
+el rate-limit de Discord del lado de su API es independiente de este
+código y se resuelve solo con tiempo).
+
+---
+
 ## 2026-07-22 — Guard contra `/sync` repetido sobre un guild con sync en curso
 
 ### Motivo

@@ -583,6 +583,40 @@ def mark_social_seen(guild_id: int, platform: str, event_id: str) -> None:
         session.commit()
 
 
+# Todas las tablas que guardan datos por-servidor. Si se agrega un modelo
+# nuevo con columna guild_id, agregarlo aquí también o delete_guild_data()
+# dejará restos de ese servidor en la DB cuando el bot sea expulsado.
+_GUILD_SCOPED_MODELS = (
+    GuildConfig, GuildModule, Warning, ZkillWatchlist, AutoModList,
+    SocialSubscription, SocialSeen, MemberActivity, Prestige,
+)
+
+
+def delete_guild_data(guild_id: int) -> None:
+    """
+    Borra TODA la configuración y datos guardados de un servidor: config,
+    módulos activos, warnings, watchlist de zkill, listas de automod,
+    suscripciones y eventos vistos de redes sociales, actividad de miembros
+    y prestigio.
+
+    Se llama desde on_guild_remove (main.py) cuando el bot es expulsado o
+    sale de un servidor — medida de higiene/seguridad para no dejar
+    configuración de servidores donde el bot ya no está (canales, roles,
+    warnings) archivada indefinidamente en la DB. Si el servidor reinvita al
+    bot más adelante, empieza desde cero (mismo estado que un servidor
+    nuevo), no recupera la configuración anterior.
+    """
+    with SessionLocal() as session:
+        for model in _GUILD_SCOPED_MODELS:
+            session.query(model).filter(model.guild_id == guild_id).delete(synchronize_session=False)
+        session.commit()
+    # El caché de get_or_create_guild_config no distingue por guild al limpiarse
+    # (cache_clear() vacía todo), pero es necesario para no servir una copia en
+    # memoria de la config recién borrada si algo la consulta antes de que
+    # expire por su cuenta.
+    get_or_create_guild_config.cache_clear()
+
+
 def init_db() -> None:
     """
     Crea todas las tablas definidas en este archivo si aún no existen.

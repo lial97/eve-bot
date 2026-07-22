@@ -1,5 +1,7 @@
 import asyncio
+import itertools
 import logging
+import time
 
 from config import OWNER_GUILD_ID
 from database import is_module_enabled
@@ -38,7 +40,20 @@ OWNER_ONLY_COMMANDS = ("broadcast",)
 # endpoint ya castigado — alarga la espera en vez de acortarla. Visto en
 # producción: reintentos manuales de /sync contra un guild que seguía en
 # cola de 429 desde un intento anterior.
-_syncing_guilds: set[int] = set()
+#
+# Estructura: { guild_id: (started_at_monotonic, token) }. El token (entero
+# único por intento) sirve para que, si un sync se considera "colgado" y se
+# libera el candado para dejar entrar a uno nuevo, el intento viejo — que
+# puede seguir corriendo de fondo y terminar más tarde — no borre por
+# accidente el candado del intento nuevo al llegar a su propio `finally`.
+_syncing_guilds: dict[int, tuple[float, int]] = {}
+_sync_lock_tokens = itertools.count()
+
+# Tiempo máximo que un sync puede quedar "en curso" antes de considerarse
+# colgado (ej. un 429 con un backoff anormalmente largo, o un cuelgue real de
+# la librería). Pasado este tiempo, el candado se libera solo para no dejar
+# un servidor bloqueado indefinidamente esperando un reinicio manual.
+_SYNC_LOCK_TIMEOUT_SECONDS = 300  # 5 minutos
 
 
 async def clear_global_commands(bot) -> int:
@@ -85,14 +100,24 @@ async def sync_guild_commands(bot, guild) -> bool:
     Devuelve True si el sync se ejecutó, False si se omitió porque ya había
     uno en curso para este guild (ver _syncing_guilds).
     """
-    if guild.id in _syncing_guilds:
+    existing = _syncing_guilds.get(guild.id)
+    if existing is not None:
+        started_at, _ = existing
+        elapsed = time.monotonic() - started_at
+        if elapsed < _SYNC_LOCK_TIMEOUT_SECONDS:
+            logger.warning(
+                "sync_guild_commands: ya hay un sync en curso para %s (%s) hace %.0fs — se omite este pedido.",
+                guild.name, guild.id, elapsed,
+            )
+            return False
         logger.warning(
-            "sync_guild_commands: ya hay un sync en curso para %s (%s) — se omite este pedido.",
-            guild.name, guild.id,
+            "sync_guild_commands: el sync anterior para %s (%s) lleva %.0fs sin terminar "
+            "(> %ds) — se considera colgado, se libera el candado y se reintenta.",
+            guild.name, guild.id, elapsed, _SYNC_LOCK_TIMEOUT_SECONDS,
         )
-        return False
 
-    _syncing_guilds.add(guild.id)
+    my_lock = (time.monotonic(), next(_sync_lock_tokens))
+    _syncing_guilds[guild.id] = my_lock
     try:
         bot.tree.clear_commands(guild=guild)
         bot.tree.copy_global_to(guild=guild)
@@ -149,4 +174,8 @@ async def sync_guild_commands(bot, guild) -> bool:
         logger.exception("Error sincronizando comandos por-guild para %s (%s)", guild.name, guild.id)
         return False
     finally:
-        _syncing_guilds.discard(guild.id)
+        # Solo liberamos el candado si sigue siendo el nuestro: si este intento
+        # se consideró colgado y otro más nuevo ya tomó el candado, no hay que
+        # borrar el de ese otro cuando este (el viejo) finalmente termina.
+        if _syncing_guilds.get(guild.id) is my_lock:
+            del _syncing_guilds[guild.id]
