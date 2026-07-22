@@ -104,16 +104,27 @@ async def get_puuid(riot_id: str, platform: str) -> tuple[str, str, str]:
 
 
 async def get_lol_profile(riot_id: str, platform: str) -> dict:
-    """Devuelve rango, winrate y KDA reciente de League of Legends."""
+    """
+    Devuelve rango, winrate de temporada (SoloQ), KDA/campeón más jugado
+    de las últimas partidas de League of Legends.
+
+    El winrate de temporada sale directo de League-V4 (wins/losses ya
+    vienen contados por Riot para toda la temporada de esa cola) — no hace
+    falta recorrer historial para esto. El campeón más jugado, en cambio,
+    solo se puede calcular a partir del detalle de partidas individuales
+    (Riot no expone un endpoint de "campeón más jugado" o de temporada por
+    campeón), así que se reutilizan las mismas 10 partidas que ya se
+    consultaban para el KDA, sin pegarle una vez más a la API.
+    """
     puuid, game_name, tag_line = await get_puuid(riot_id, platform)
     continent = PLATFORM_TO_CONTINENT.get(platform, "americas")
 
     async with aiohttp.ClientSession() as session:
-        # Rango (soloqueue/flex) por puuid
+        # Rango (soloqueue/flex) por puuid — incluye wins/losses de la temporada actual
         league_url = f"https://{platform}.api.riotgames.com/lol/league/v4/entries/by-puuid/{puuid}"
         league_data = await _get(session, league_url)
 
-        # Últimas 10 partidas para calcular KDA y winrate reciente
+        # Últimas 10 partidas para KDA y campeón más jugado (muestra reciente, no de temporada)
         ids_url = (
             f"https://{continent}.api.riotgames.com/lol/match/v5/matches/by-puuid/"
             f"{puuid}/ids?start=0&count=10"
@@ -121,6 +132,7 @@ async def get_lol_profile(riot_id: str, platform: str) -> dict:
         match_ids = await _get(session, ids_url)
 
         kills = deaths = assists = wins = 0
+        champion_games: dict[str, int] = {}
         for match_id in match_ids:
             match_url = f"https://{continent}.api.riotgames.com/lol/match/v5/matches/{match_id}"
             match = await _get(session, match_url)
@@ -134,22 +146,38 @@ async def get_lol_profile(riot_id: str, platform: str) -> dict:
             assists += participant["assists"]
             if participant["win"]:
                 wins += 1
+            champion = participant.get("championName")
+            if champion:
+                champion_games[champion] = champion_games.get(champion, 0) + 1
 
         games_counted = len(match_ids)
         winrate = round((wins / games_counted) * 100, 1) if games_counted else None
         kda = round((kills + assists) / deaths, 2) if deaths else float(kills + assists)
 
+        top_champion = top_champion_games = None
+        if champion_games:
+            top_champion, top_champion_games = max(champion_games.items(), key=lambda item: item[1])
+
         solo_queue = next(
             (e for e in league_data if e.get("queueType") == "RANKED_SOLO_5x5"), None
         )
+        season_wins = solo_queue.get("wins", 0) if solo_queue else 0
+        season_losses = solo_queue.get("losses", 0) if solo_queue else 0
+        season_games = season_wins + season_losses
+        season_winrate = round(season_wins / season_games * 100, 1) if season_games else None
 
         return {
             "riot_id": f"{game_name}#{tag_line}",
             "rank": _format_rank(solo_queue),
+            "season_wins": season_wins,
+            "season_losses": season_losses,
+            "season_winrate": season_winrate,
             "winrate_recent": winrate,
             "kda_recent": kda,
             "kills": kills, "deaths": deaths, "assists": assists,
             "games_counted": games_counted,
+            "top_champion": top_champion,
+            "top_champion_games": top_champion_games,
         }
 
 

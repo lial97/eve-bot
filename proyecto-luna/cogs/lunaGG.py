@@ -60,8 +60,24 @@ class LunaGG(commands.Cog):
                 color=discord.Color.blue(),
             )
             embed.add_field(name="Rango (SoloQ)", value=profile["rank"], inline=False)
+
+            if profile["season_winrate"] is not None:
+                embed.add_field(
+                    name="Winrate (temporada)",
+                    value=f"{profile['season_winrate']}% ({profile['season_wins']}V / {profile['season_losses']}D)",
+                    inline=True,
+                )
+            else:
+                embed.add_field(name="Winrate (temporada)", value="Sin partidas clasificatorias esta temporada.", inline=True)
+
+            if profile["top_champion"]:
+                embed.add_field(
+                    name="Campeón más jugado (últimas 10)",
+                    value=f"{profile['top_champion']} ({profile['top_champion_games']} partidas)",
+                    inline=True,
+                )
+
             if profile["games_counted"]:
-                embed.add_field(name="Winrate (últimas 10)", value=f"{profile['winrate_recent']}%", inline=True)
                 embed.add_field(name="KDA (últimas 10)", value=str(profile["kda_recent"]), inline=True)
                 embed.add_field(
                     name="K/D/A totales",
@@ -69,7 +85,7 @@ class LunaGG(commands.Cog):
                     inline=True,
                 )
             else:
-                embed.add_field(name="Partidas recientes", value="Sin partidas recientes para calcular KDA/winrate.", inline=False)
+                embed.add_field(name="Partidas recientes", value="Sin partidas recientes para calcular KDA.", inline=False)
 
             await interaction.followup.send(embed=embed)
         except RiotAPIError as e:
