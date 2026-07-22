@@ -7,6 +7,88 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-22 (tercera) — Fix: `IntegrityError` real en `get_or_create_guild_config`/`update_guild_config`
+
+### Motivo
+
+Tras desplegar el fix anterior (timeout de 5 min + `on_guild_remove`), el
+usuario reinvitó el bot a "SERVIDOR LUNA BOT" mientras el sync viejo todavía
+colgaba esperando el 429 original (se ve en el log: varios "ya hay un sync
+en curso... hace Ns" con N creciendo, hasta que a los 382s se libera solo).
+En medio de eso, `on_message` de `cogs/roles.py` reventó con:
+
+```
+sqlalchemy.exc.IntegrityError: (sqlite3.IntegrityError) UNIQUE constraint
+failed: guild_config.guild_id
+```
+
+### Causa raíz (bug preexistente, expuesto por los fixes de esta semana)
+
+`get_or_create_guild_config` y `update_guild_config` seguían el patrón
+"SELECT, si no existe INSERT" **sin capturar `IntegrityError`** — a
+diferencia de `toggle_guild_module`, que ya tenía este mismo problema
+resuelto correctamente desde antes. Es una carrera clásica: dos llamadas
+concurrentes ven "no existe" en su SELECT casi al mismo tiempo, ambas
+intentan el INSERT, y la segunda choca con la restricción `UNIQUE` sobre
+`guild_id`.
+
+**Por qué esto no se veía antes y apareció justo ahora:** antes de la
+entrada "(novena)" de esta bitácora, todas las llamadas a `database.py`
+corrían síncronas y serializadas en el único hilo del event loop — dos
+llamadas a `get_or_create_guild_config` nunca podían ejecutarse
+literalmente al mismo tiempo, así que la carrera existía en el código pero
+era casi imposible de disparar en la práctica. Al migrar todo a
+`asyncio.to_thread` (fix del hallazgo alta "I/O bloqueante"), estas llamadas
+pasaron a correr en hilos reales del pool de ejecutores — la carrera dejó
+de ser teórica. Y el nuevo `on_guild_remove` (entrada anterior) empeoró la
+ventana de oportunidad: al borrar la fila de `guild_config` de un servidor
+que se reincorpora, cualquier ráfaga de mensajes con varios `on_message` de
+distintos cogs (`roles`, `moderation`, `prestige`, etc.) pidiendo la config
+casi a la vez encuentra "no existe" en todos, y varios intentan crearla al
+mismo tiempo.
+
+En resumen: dos cambios de esta semana, cada uno correcto por separado,
+combinados expusieron un bug de concurrencia que ya estaba latente en el
+código desde antes.
+
+### Fix
+
+Mismo patrón que ya usaba `toggle_guild_module` (capturar `IntegrityError`,
+hacer `rollback()`, releer la fila que sí quedó insertada), aplicado a:
+- `get_or_create_guild_config`: si el `commit()` del INSERT falla por
+  `IntegrityError`, se hace `rollback()` y se relee la fila ganadora. Si por
+  algún motivo tampoco está ahí, se re-lanza la excepción original (no debería
+  pasar nunca; sería un bug distinto).
+- `update_guild_config`: mismo mecanismo, pero además hay que **reaplicar
+  los `kwargs`** sobre la fila releída (la fila que se intentó crear e
+  insertar se descarta entera junto con los cambios que traía).
+
+### Verificación
+
+1. `python -m py_compile database.py` y sobre el proyecto completo → sin errores.
+2. **Reproducción directa de la carrera** (no solo revisión de código):
+   30 llamadas concurrentes a `get_or_create_guild_config` para un guild
+   inexistente, lanzadas con `asyncio.gather` — antes de este fix esto
+   habría reventado con el mismo `IntegrityError` visto en producción con
+   alta probabilidad; con el fix, **0 errores en 30 intentos** y exactamente
+   **1 fila** resultante en `guild_config` (sin duplicados). Misma prueba
+   repetida con `update_guild_config` (30 llamadas concurrentes sobre un
+   guild nuevo): 0 errores, 1 fila.
+
+### Archivos tocados
+
+| Archivo | Cambio |
+|---------|--------|
+| `database.py` | `get_or_create_guild_config` y `update_guild_config` capturan `IntegrityError` en el INSERT y reintentan sobre la fila ganadora, igual que `toggle_guild_module` |
+| `documentacion/historial/bitacora.md` | Esta entrada |
+
+### Estado
+
+Implementado en working tree de `server-oracle`, pendiente de
+commit/push/pull/reinicio en Oracle.
+
+---
+
 ## 2026-07-22 (segunda) — Timeout de 5 min en el candado de sync + borrado de datos al expulsar el bot
 
 ### Motivo

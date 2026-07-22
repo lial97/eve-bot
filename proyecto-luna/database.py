@@ -274,8 +274,22 @@ def get_or_create_guild_config(guild_id: int) -> GuildConfig:
         if config is None:
             config = GuildConfig(guild_id=guild_id)
             session.add(config)
-            session.commit()
-            session.refresh(config)
+            try:
+                session.commit()
+                session.refresh(config)
+            except IntegrityError:
+                # Carrera: dos llamadas concurrentes vieron "no existe" al mismo
+                # tiempo e insertaron casi a la vez. Ahora que estas funciones
+                # corren vía asyncio.to_thread (hilos reales, no serializadas en
+                # el hilo del event loop) esto puede pasar de verdad — visto en
+                # producción justo después de que on_guild_remove borra la fila
+                # de un servidor y varios on_message la vuelven a pedir a la vez.
+                # Quien pierde la carrera descarta su intento y relee la fila
+                # que sí quedó insertada (mismo patrón que toggle_guild_module).
+                session.rollback()
+                config = session.query(GuildConfig).filter_by(guild_id=guild_id).first()
+                if config is None:
+                    raise
         return config
 
 
@@ -286,7 +300,8 @@ def update_guild_config(guild_id: int, **kwargs) -> GuildConfig:
     """
     with SessionLocal() as session:
         config = session.query(GuildConfig).filter_by(guild_id=guild_id).first()
-        if config is None:
+        is_new = config is None
+        if is_new:
             config = GuildConfig(guild_id=guild_id)
             session.add(config)
 
@@ -294,12 +309,30 @@ def update_guild_config(guild_id: int, **kwargs) -> GuildConfig:
             if hasattr(config, key):
                 setattr(config, key, value)
 
-        session.commit()
+        if is_new:
+            try:
+                session.commit()
+            except IntegrityError:
+                # Misma carrera que get_or_create_guild_config: otra llamada ya
+                # insertó la fila entre nuestro SELECT y este INSERT. Descartamos
+                # nuestra fila nueva y reaplicamos los mismos cambios sobre la
+                # fila que sí quedó insertada.
+                session.rollback()
+                config = session.query(GuildConfig).filter_by(guild_id=guild_id).first()
+                if config is None:
+                    raise
+                for key, value in kwargs.items():
+                    if hasattr(config, key):
+                        setattr(config, key, value)
+                session.commit()
+        else:
+            session.commit()
+
         session.refresh(config)
-        
+
         # Limpiar caché para que la próxima lectura vea los datos actualizados
         get_or_create_guild_config.cache_clear()
-        
+
         return config
 
 
