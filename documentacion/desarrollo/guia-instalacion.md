@@ -73,7 +73,14 @@ pip install -r requerimientos.txt
 
 ## Paso 5 — Configurar el `.env`
 
-Crea `proyecto-luna/.env` (no existe por defecto, ni se sube al repositorio):
+Crea `proyecto-luna/.env` (no existe por defecto, ni se sube al repositorio). La
+forma más simple es copiar la plantilla ya comentada:
+
+```bash
+cp proyecto-luna/.env.example proyecto-luna/.env
+```
+
+Y rellenar al menos lo obligatorio, más lo opcional que vayas a usar:
 
 ```env
 # --- Obligatorio ---
@@ -87,7 +94,6 @@ NEW_ACCOUNT_DAYS=7
 INACTIVITY_DAYS=90
 
 # --- EVE Online (opcional) ---
-EVE_REGION_JITA=10000002
 EVE_CORP_ID=tu_corp_id
 
 # --- Fit Advisor (opcional, requiere cuenta de Anthropic) ---
@@ -101,12 +107,18 @@ PUBG_API_KEY=
 
 # --- Donaciones (opcional) ---
 PAYPAL_DONATE_URL=https://paypal.me/TU_LINK_AQUI
+
+# --- Redes sociales: Twitch/Kick/YouTube (opcional, módulo social) ---
+TWITCH_CLIENT_ID=
+TWITCH_CLIENT_SECRET=
+KICK_CLIENT_ID=
+KICK_CLIENT_SECRET=
+YOUTUBE_API_KEY=
 ```
 
-Los canales y roles (`CHANNEL_*`, `ROLE_*`) **no hace falta ponerlos aquí** — se
-configuran después, desde Discord, con `/config channel` y `/config role`. Si
-prefieres dejarlos fijos en el `.env` desde el inicio, revisa la lista completa
-en `requerimientos-sistema.md`.
+Los canales y roles **no se configuran por `.env`** — no existen variables de
+entorno para eso. Se asignan después, por servidor, desde Discord con
+`/config channel` y `/config role` (paso 9).
 
 ### Cómo obtener cada API key opcional
 
@@ -121,6 +133,16 @@ puede tardar días).
 
 **`PUBG_API_KEY`** (para `/pubg`): [developer.pubg.com](https://developer.pubg.com)
 → crear una app → esta key no expira.
+
+**`TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECRET`** (para alertas de Twitch en el
+módulo `social`): [dev.twitch.tv/console](https://dev.twitch.tv/console) → Registrar
+aplicación.
+
+**`KICK_CLIENT_ID` / `KICK_CLIENT_SECRET`** (para alertas de Kick): [kick.com/settings/developer](https://kick.com/settings/developer).
+
+**`YOUTUBE_API_KEY`** (opcional, módulo `social`): las alertas de YouTube
+funcionan sin esta key (usan RSS); solo ayuda a resolver `@handles` si el scrape
+del canal falla. Se obtiene en Google Cloud Console (Data API v3).
 
 ## Paso 6 — Revisar `modules.json`
 
@@ -141,7 +163,8 @@ en `true` salvo los que dependan de una API key que aún no tengas configurada
     "eve_online": { "enabled": true },
     "autorole": { "enabled": true },
     "lunagg": { "enabled": false },
-    "donate": { "enabled": true }
+    "donate": { "enabled": true },
+    "social": { "enabled": false }
   }
 }
 ```
@@ -188,6 +211,7 @@ Ya con el bot dentro del servidor, como administrador:
 /config channel channel_type: welcome destination: #tu-canal-de-bienvenida
 /config channel channel_type: mod_logs destination: #logs-moderacion
 /config role role_type: verified target_role: @Verificado
+/config channel channel_type: social destination: #alertas-streams   (si activaste el módulo social)
 ```
 
 Repite para cada canal/rol que quieras usar. Confirma todo con:

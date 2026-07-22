@@ -180,7 +180,42 @@ No existe `/lunagg enable` / `disable`.
 El enlace se configura con `PAYPAL_DONATE_URL` en el `.env`. El módulo se activa o
 desactiva con `/togglemodulo donate`.
 
-## 13. Preguntas frecuentes
+## 13. Redes sociales (`/social`)
+
+El módulo se activa/desactiva con `/togglemodulo social` (o `/config module social`).
+Antes de usarlo, un administrador debe configurar el canal (y opcionalmente un rol de
+mención) con `/config channel` (tipo "Canal de redes sociales") y `/config role` (tipo
+"Rol alertas sociales") — no existe `/social channel`, el canal se define solo desde
+`/config`.
+
+| Comando | Qué hace |
+|---|---|
+| `/social status` | Estado del módulo (activo/inactivo), canal, rol, cuántas suscripciones hay por plataforma, y si las API keys de Twitch/Kick están configuradas. |
+| `/social media add <plataforma> <canal> [mensaje]` | Añade un canal a vigilar. `canal` acepta el link (o `@usuario`/ID) — el bot lo resuelve solo. `mensaje` es la plantilla del aviso (opcional; tiene autocompletado con las variables disponibles). |
+| `/social media remove <plataforma> <canal>` | Quita un canal de la lista de vigilancia. |
+| `/social media list [plataforma]` | Lista los canales vigilados (todas las plataformas o solo una). |
+
+Hay un límite de canales por plataforma por servidor (`/social status` muestra cuántos
+llevas usados).
+
+### Plantillas de mensaje
+
+Si no defines `mensaje` al añadir un canal, se usa una plantilla por defecto según la
+plataforma:
+
+| Plataforma | Plantilla por defecto |
+|---|---|
+| Twitch / Kick | `{rol} {nombre} está en vivo — {url}` |
+| YouTube | `{rol} {nombre} subió un video nuevo — {url}` |
+
+Variables disponibles: `{rol}` (mención del rol configurado; se omite si no hay rol),
+`{nombre}` (nombre del creador), `{plataforma}`, `{url}`, `{juego}` (vacío en YouTube).
+
+**Nota:** Twitch requiere `TWITCH_CLIENT_ID`/`TWITCH_CLIENT_SECRET` y Kick requiere
+`KICK_CLIENT_ID`/`KICK_CLIENT_SECRET` (los configura el dueño del bot en `.env`).
+YouTube funciona sin key (usa RSS); `YOUTUBE_API_KEY` es opcional.
+
+## 14. Preguntas frecuentes
 
 **¿Por qué no veo un comando que sé que existe?**
 El módulo al que pertenece probablemente está desactivado en este servidor. Un

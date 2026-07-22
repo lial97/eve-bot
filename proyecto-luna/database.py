@@ -760,7 +760,7 @@ def init_db() -> None:
                 # así que intentamos ejecutarlo y capturamos el error si la columna ya existe.
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}"))
                 conn.commit()
-                print(f"Columna '{column}' agregada a la tabla '{table}'.")
+                logger.info("Columna '%s' agregada a la tabla '%s'.", column, table)
             except Exception as e:
                 # "duplicate column name" es el caso esperado (la columna ya existe
                 # de un arranque anterior) y se ignora en silencio. Cualquier otro

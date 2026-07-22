@@ -35,8 +35,13 @@ logger = logging.getLogger(__name__)
 # Cache simple para dominios resueltos
 URL_CACHE = {}
 
-# Historia de mensajes por usuario para detectar spam/ráfagas
-# Estructura: {user_id: deque([(timestamp, content_hash, channel_id)], maxlen=10)}
+# Historia de mensajes por usuario para detectar spam/ráfagas.
+# Estructura: {(guild_id, user_id): deque([(timestamp, content_hash, channel_id)], maxlen=10)}
+# Clave compuesta a propósito: un usuario que está en varios servidores con el
+# bot no debe "contaminar" su historial entre ellos — antes la clave era solo
+# user_id, así que escribir en dos guilds distintos en pocos segundos podía
+# contarse como "ola de canales"/"contenido duplicado" en UNO solo de ellos,
+# con timeout automático de por medio.
 USER_HISTORY = defaultdict(lambda: deque(maxlen=10))
 
 DEFAULT_WHITELIST = [
@@ -95,7 +100,7 @@ class AutoModService:
             try:
                 from urllib.parse import urlparse
                 return urlparse(url).netloc.lower()
-            except:
+            except Exception:
                 return ""
 
         try:
@@ -107,11 +112,12 @@ class AutoModService:
             return ""
 
     @classmethod
-    def _check_duplicate_content(cls, user_id: int, content_hash: str, channel_id: int) -> bool:
+    def _check_duplicate_content(cls, guild_id: int, user_id: int, content_hash: str, channel_id: int) -> bool:
         """
-        Detecta si el mismo mensaje se envió a múltiples canales en un corto tiempo.
+        Detecta si el mismo mensaje se envió a múltiples canales en un corto tiempo,
+        dentro del mismo servidor.
         """
-        history = USER_HISTORY[user_id]
+        history = USER_HISTORY[(guild_id, user_id)]
         now = time.time()
         for ts, h, ch in history:
             # Si el mismo hash aparece en un canal distinto en los últimos 2 minutos
@@ -120,34 +126,36 @@ class AutoModService:
         return False
 
     @classmethod
-    def _check_message_burst(cls, user_id: int) -> bool:
+    def _check_message_burst(cls, guild_id: int, user_id: int) -> bool:
         """
-        Detecta si un usuario envió demasiados mensajes en pocos segundos.
+        Detecta si un usuario envió demasiados mensajes en pocos segundos,
+        dentro del mismo servidor.
         """
-        history = USER_HISTORY[user_id]
+        history = USER_HISTORY[(guild_id, user_id)]
         if len(history) < 4:  # Necesitamos al menos 4 previos para que con el actual sumen 5
             return False
-        
+
         now = time.time()
         count = 1  # Contamos el mensaje actual que se está procesando
         for ts, _, _ in history:
             if now - ts < 10:  # 10 segundos
                 count += 1
-        
+
         return count >= 5
 
     @classmethod
-    def _check_channel_spray(cls, user_id: int, channel_id: int) -> int:
+    def _check_channel_spray(cls, guild_id: int, user_id: int, channel_id: int) -> int:
         """
         Cuenta canales DISTINTOS donde el usuario escribió en los últimos 30
-        segundos, incluyendo el mensaje actual. Es la firma más precisa de
-        una cuenta comprometida o un self-bot: casi ningún humano escribe en
-        3+ canales distintos en medio minuto, a diferencia de _check_message_burst
-        (que puede confundir a alguien tecleando rápido en UN solo canal) o
-        _check_duplicate_content (que exige el mismo hash exacto de contenido,
-        y no detecta un scam con texto ligeramente distinto por canal).
+        segundos dentro del MISMO servidor, incluyendo el mensaje actual. Es la
+        firma más precisa de una cuenta comprometida o un self-bot: casi ningún
+        humano escribe en 3+ canales distintos en medio minuto, a diferencia de
+        _check_message_burst (que puede confundir a alguien tecleando rápido en
+        UN solo canal) o _check_duplicate_content (que exige el mismo hash exacto
+        de contenido, y no detecta un scam con texto ligeramente distinto por
+        canal).
         """
-        history = USER_HISTORY[user_id]
+        history = USER_HISTORY[(guild_id, user_id)]
         now = time.time()
         channels = {channel_id}
         for ts, _, ch in history:
@@ -252,47 +260,60 @@ class AutoModService:
             # servidor tenía una sola entrada personalizada guardada en la DB, dejando
             # dominios como youtube.com sin protección. Ahora se combinan ambas listas.
             whitelist = set(DEFAULT_WHITELIST) | set(db_whitelist or [])
-            blacklist = set(DEFAULT_BLACKLIST) | set(db_blacklist or [])
-            
+            custom_blacklist = set(db_blacklist or [])
+            blacklist = set(DEFAULT_BLACKLIST) | custom_blacklist
+
             for url in urls:
                 if not url.startswith("http"):
                     url = "http://" + url
-                
+
                 domain = cls.extract_domain(url)
                 info = {"original_url": url, "original_domain": domain, "final_domain": domain}
-                
+
                 # ¿Está en lista blanca? (Ignorar)
                 if domain in whitelist:
                     info["status"] = "whitelist"
                     urls_info.append(info)
                     continue
 
-                # ¿Es un acortador o está en lista negra?
-                is_blacklisted = domain in blacklist
-                
-                if is_blacklisted:
+                # FIX: antes cualquier coincidencia en `blacklist` (default + personalizada)
+                # sumaba siempre automod_score_shortener, así que un dominio de phishing
+                # agregado a mano por un admin ("automod_score_blacklist_domain", pensado
+                # para pegar fuerte en un hit directo) nunca sumaba ese puntaje salvo que
+                # además hubiera una redirección de por medio. Ahora se distingue el origen:
+                # dominio agregado a mano por el servidor -> score de blacklist directo;
+                # acortador genérico de la lista por defecto -> score de shortener + se
+                # sigue resolviendo la redirección como antes.
+                if domain in custom_blacklist:
+                    score += config.automod_score_blacklist_domain
+                    rules_triggered.append(f"Dominio en lista negra del servidor: {domain}")
+                    urls_info.append(info)
+                elif domain in DEFAULT_BLACKLIST:
                     score += config.automod_score_shortener
                     rules_triggered.append(f"Enlace en lista negra/acortador: {domain}")
-                    
+
                     # Intentar resolver para ver a dónde lleva
                     final_url = await cls.resolve_url(url)
                     final_domain = cls.extract_domain(final_url)
                     info["final_url"] = final_url
                     info["final_domain"] = final_domain
-                    
+
                     if final_domain != domain:
-                        if final_domain in blacklist:
+                        if final_domain in custom_blacklist:
+                            score += config.automod_score_blacklist_domain
+                            rules_triggered.append(f"Redirige a dominio en lista negra del servidor: {final_domain}")
+                        elif final_domain in blacklist:
                             score += config.automod_score_blacklist_domain
                             rules_triggered.append(f"Redirige a otro dominio bloqueado: {final_domain}")
                         elif final_domain not in whitelist:
                             score += config.automod_score_unknown_domain
                             rules_triggered.append(f"Redirige a dominio desconocido: {final_domain}")
+                    urls_info.append(info)
                 else:
                     # Dominio desconocido (no es whitelist ni blacklist directa)
                     score += config.automod_score_unknown_domain
                     rules_triggered.append(f"Dominio desconocido: {domain}")
-                
-                urls_info.append(info)
+                    urls_info.append(info)
 
             # Múltiples URLs en el mismo mensaje
             if len(urls) >= 2:
@@ -332,17 +353,17 @@ class AutoModService:
         content_hash = hashlib.md5(hash_data).hexdigest()
         user_id = message.author.id
         
-        if cls._check_duplicate_content(user_id, content_hash, message.channel.id):
+        if cls._check_duplicate_content(guild_id, user_id, content_hash, message.channel.id):
             score += getattr(config, 'automod_score_duplicate', 45)
             rules_triggered.append("Contenido duplicado en múltiples canales")
-            
+
         # 7. Detección de ráfagas (Burst)
-        if cls._check_message_burst(user_id):
+        if cls._check_message_burst(guild_id, user_id):
             score += getattr(config, 'automod_score_burst', 25)
             rules_triggered.append("Ráfaga de mensajes detectada (Spam)")
 
         # 8. Ola de canales (posible cuenta comprometida / self-bot)
-        distinct_channels = cls._check_channel_spray(user_id, message.channel.id)
+        distinct_channels = cls._check_channel_spray(guild_id, user_id, message.channel.id)
         if distinct_channels >= 3:
             score += getattr(config, 'automod_score_channel_spray', 70)
             rules_triggered.append(
@@ -359,7 +380,7 @@ class AutoModService:
                     rules_triggered.extend(img_rules)
 
         # Actualizar historial
-        USER_HISTORY[user_id].append((time.time(), content_hash, message.channel.id))
+        USER_HISTORY[(guild_id, user_id)].append((time.time(), content_hash, message.channel.id))
 
         return {
             "score": score,

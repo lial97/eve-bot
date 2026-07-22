@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 import discord
 from discord import app_commands
@@ -7,6 +8,8 @@ from discord.ext import commands
 from database import get_or_create_guild_config, update_guild_config, is_module_enabled
 from utils.checks import check_module_enabled
 from services.logging_service import LoggingService
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_WELCOME_MESSAGE = (
     "Para continuar debes:\n\n"
@@ -66,12 +69,18 @@ class Welcome(commands.Cog):
             try:
                 canal = await self.bot.fetch_channel(config.welcome_channel)
             except Exception:
-                print(f"ERROR: No se pudo encontrar el canal {config.welcome_channel} en el servidor {member.guild.name}")
+                logger.exception(
+                    "No se pudo encontrar el canal %s en el servidor %s",
+                    config.welcome_channel, member.guild.name,
+                )
                 return
 
         permissions = canal.permissions_for(member.guild.me)
         if not permissions.send_messages:
-            print(f"ERROR: El bot no tiene permiso para enviar mensajes en el canal {canal.name} del servidor {member.guild.name}")
+            logger.warning(
+                "El bot no tiene permiso para enviar mensajes en el canal %s del servidor %s",
+                canal.name, member.guild.name,
+            )
             return
 
         raw_message = config.welcome_message or DEFAULT_WELCOME_MESSAGE
@@ -87,8 +96,8 @@ class Welcome(commands.Cog):
                 mensaje,
                 allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=True),
             )
-        except Exception as e:
-            print(f"ERROR enviando mensaje de bienvenida: {e}")
+        except Exception:
+            logger.exception("Error enviando mensaje de bienvenida en %s", member.guild.name)
 
     # Grupo de comandos /welcome
     welcome_group = app_commands.Group(name="welcome", description="Configuración del sistema de bienvenida")

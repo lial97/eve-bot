@@ -1,7 +1,7 @@
 # Arquitectura del Proyecto — Luna Bot
 
 > Documento verificado contra el código fuente real (no reescrito desde la versión anterior).
-> Última revisión: julio 2026 (sync por guild, módulo donate).
+> Última revisión: julio 2026 (sync por guild, módulo donate, módulo social).
 
 ## 1. Visión general
 
@@ -35,6 +35,7 @@ eve-bot/
 │   │   ├── autorole.py
 │   │   ├── lunaGG.py
 │   │   ├── donate.py
+│   │   ├── social.py          # Alertas Twitch / YouTube / Kick
 │   │   └── eve_online/        # Paquete: agrupa todo lo de EVE Online
 │   │       ├── __init__.py
 │   │       ├── zkill.py
@@ -52,9 +53,9 @@ eve-bot/
 │       ├── eve_api.py         # ESI (EVE) + R2Z2 (zKillboard)
 │       ├── riot_api.py        # Riot Games API (LoL/TFT)
 │       ├── pubg_api.py        # PUBG API
-│       ├── twitch_api.py      # Twitch Helix
-│       ├── kick_api.py        # Kick Public API
-│       ├── youtube_rss.py     # YouTube vía RSS
+│       ├── twitch_api.py      # Twitch Helix (usado por cogs/social.py)
+│       ├── kick_api.py        # Kick Public API (usado por cogs/social.py)
+│       ├── youtube_rss.py     # YouTube vía RSS (usado por cogs/social.py)
 │       └── helpers.py
 ├── documentacion/             # Guías (ver documentacion/README.md)
 ├── pyproject.toml / uv.lock   # Dependencias (gestor uv)
@@ -103,6 +104,7 @@ sube cada guild (tabla `guild_modules` + `is_module_enabled`).
 | `autorole` | `AutoRole` | Asigna un rol automáticamente a nuevos miembros |
 | `lunagg` | `LunaGG` | Perfiles de LoL/TFT/PUBG estilo OP.GG (`/lol`, `/tft`, `/pubg`) |
 | `donate` | `Donate` | `/donate` — link de PayPal (`PAYPAL_DONATE_URL`) |
+| `social` | `Social` | Alertas de Twitch/YouTube/Kick por servidor (`/social channel`, `/social media`, `/social status`) |
 
 ### Por qué `eve_online` agrupa 4 cogs
 
@@ -248,6 +250,9 @@ Tareas periódicas activas:
 | Riot Games API | Perfiles de LoL/TFT | Sí (`RIOT_API_KEY`) |
 | PUBG API | Perfiles de PUBG | Sí (`PUBG_API_KEY`) |
 | Anthropic (Claude) | Asesor de fits de EVE | Sí (`ANTHROPIC_API_KEY`) |
+| Twitch Helix | Alertas de streams en vivo | Sí (`TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET`) |
+| Kick Public API | Alertas de streams en vivo | Sí (`KICK_CLIENT_ID`, `KICK_CLIENT_SECRET`) |
+| YouTube (RSS + Data API v3) | Alertas de vídeos nuevos | No (RSS funciona sin key; `YOUTUBE_API_KEY` solo ayuda a resolver `@handles`) |
 
 ## 14. Consideraciones de despliegue
 

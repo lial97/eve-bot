@@ -6,6 +6,8 @@ __pycache__/
 *.db
 *.sqlite
 .DS_Store
+.idea/
+.pytest_cache/
 
 # Archivos descargados por el módulo de música (yt-dlp) — nunca deben ir a git
 *.webm

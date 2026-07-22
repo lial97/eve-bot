@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import tempfile
 import uuid
@@ -7,10 +8,13 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 from yt_dlp import YoutubeDL
+from yt_dlp.utils import DownloadError
 
 from config import YTDL_COOKIEFILE, YTDL_DENO_PATH
 from services.logging_service import LoggingService
 from utils.checks import check_module_enabled
+
+logger = logging.getLogger(__name__)
 
 # Carpeta temporal donde se descarga el audio antes de reproducirlo.
 # Se usa un archivo por canción (nombre único con uuid) para evitar choques
@@ -97,11 +101,19 @@ class Music(commands.Cog):
         loop = self.bot.loop
 
         def _run():
-            with YoutubeDL(YTDL_OPTIONS) as ydl:
-                info = ydl.extract_info(search, download=False)
-                if info and "entries" in info:
-                    info = info["entries"][0]
-                return info
+            try:
+                with YoutubeDL(YTDL_OPTIONS) as ydl:
+                    info = ydl.extract_info(search, download=False)
+                    if info and "entries" in info:
+                        info = info["entries"][0]
+                    return info
+            except DownloadError as e:
+                # Video privado/eliminado/restringido por región, etc. — sin este
+                # try/except la excepción se propagaba hasta play(), que ya había
+                # hecho defer(): nadie llamaba a followup.send() y la interacción
+                # se quedaba "pensando" hasta expirar sola, sin mensaje de error.
+                logger.info("yt-dlp no pudo resolver %r: %s", search, e)
+                return None
 
         info = await loop.run_in_executor(None, _run)
         if info is None:
@@ -126,11 +138,15 @@ class Music(commands.Cog):
         }
 
         def _run():
-            with YoutubeDL(download_opts) as ydl:
-                info = ydl.extract_info(source, download=True)
-                if info and "entries" in info:
-                    info = info["entries"][0]
-                return info
+            try:
+                with YoutubeDL(download_opts) as ydl:
+                    info = ydl.extract_info(source, download=True)
+                    if info and "entries" in info:
+                        info = info["entries"][0]
+                    return info
+            except DownloadError as e:
+                logger.info("yt-dlp no pudo descargar %r: %s", source, e)
+                return None
 
         info = await loop.run_in_executor(None, _run)
         if info is None:

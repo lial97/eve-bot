@@ -63,7 +63,9 @@ lo mismo, `pyproject.toml`/`uv.lock` y `requerimientos.txt` están sincronizados
 
 ## 3. Variables de entorno (`.env`)
 
-Ubicación: `proyecto-luna/.env` (nunca lo subas a un repositorio).
+Ubicación: `proyecto-luna/.env` (nunca lo subas a un repositorio). Hay una plantilla
+con todas las variables en [`proyecto-luna/.env.example`](../../proyecto-luna/.env.example)
+— cópiala a `.env` y rellena solo lo que tu instalación necesite.
 
 ### Obligatorias
 
@@ -78,7 +80,6 @@ Ubicación: `proyecto-luna/.env` (nunca lo subas a un repositorio).
 | `DATABASE_PATH` | `bot.db` | Ruta del archivo SQLite |
 | `NEW_ACCOUNT_DAYS` | `7` | Días para considerar una cuenta de Discord "nueva" |
 | `INACTIVITY_DAYS` | `90` | Días sin escribir para marcar a alguien como inactivo |
-| `EVE_REGION_JITA` | `10000002` | ID de región de EVE para precios (Jita/The Forge) |
 | `BOT_USER_AGENT` | genérico | **Cámbialo siempre.** zKillboard exige un User-Agent identificable (nombre + contacto real) o puede bloquear las peticiones con 403. |
 
 ### Opcionales, según qué módulos uses
@@ -90,24 +91,17 @@ Ubicación: `proyecto-luna/.env` (nunca lo subas a un repositorio).
 | `RIOT_API_KEY` | Módulo `lunagg`, comandos `/lol` y `/tft` |
 | `PUBG_API_KEY` | Módulo `lunagg`, comando `/pubg` |
 | `PAYPAL_DONATE_URL` | Módulo `donate`, comando `/donate` (tiene un placeholder por defecto) |
+| `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | Módulo `social`, alertas de Twitch |
+| `KICK_CLIENT_ID`, `KICK_CLIENT_SECRET` | Módulo `social`, alertas de Kick |
+| `YOUTUBE_API_KEY` | Módulo `social`, opcional — el RSS de YouTube funciona sin ella |
 
-### Canales y roles (IDs de Discord)
+### Canales y roles
 
-| Variable | Función |
-|---|---|
-| `CHANNEL_BIENVENIDA` | Canal de mensajes de bienvenida |
-| `CHANNEL_MOD_LOGS` | Canal de logs de moderación |
-| `CHANNEL_VERIFICATION` | Canal donde se pide verificación |
-| `CHANNEL_KILLMAILS` | Canal de notificaciones de zKill |
-| `CHANNEL_ANNOUNCEMENTS` | Canal de noticias/anuncios |
-| `CHANNEL_CONFIG_LOGS` | Canal de logs de cambios de configuración |
-| `ROLE_VERIFIED` | Rol de miembro verificado |
-| `ROLE_NOT_VERIFIED` | Rol de miembro no verificado |
-| `ROLE_INACTIVE` | Rol de miembro inactivo |
-| `ROLE_NEW_ACCOUNT` | Rol de cuenta nueva de Discord |
-
-> Todos estos también se pueden configurar desde Discord con `/config channel` y
-> `/config role` sin tocar el `.env` directamente, servidor por servidor.
+Los canales y roles (bienvenida, logs de moderación, verificación, killmails,
+anuncios, verificado, inactivo, cuenta nueva, redes sociales, etc.) **no se
+configuran por `.env`** — no existen variables de entorno para esto. Se asignan
+por servidor, en caliente, desde Discord con `/config channel <tipo> <#canal>` y
+`/config role <tipo> <@rol>`, y se guardan en la base de datos (`GuildConfig`).
 
 ## 4. Permisos de Discord que necesita el bot
 

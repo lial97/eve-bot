@@ -43,7 +43,7 @@
 
 | Archivo | Para qué |
 |---------|----------|
-| [landing/index.html](landing/index.html) | Página de invitación / presentación (no es índice de docs). |
+| [landing/plantilla.html](landing/plantilla.html) | Página de invitación / presentación (no es índice de docs). |
 
 ---
 
