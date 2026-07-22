@@ -29,7 +29,7 @@
       "category": "entretenimiento"
     },
     "eve_online": {
-      "enabled": false,
+      "enabled": true,
       "category": "eve_online"
     },
     "autorole": {

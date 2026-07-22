@@ -136,7 +136,10 @@ class Zkill(commands.Cog):
                             error_backoff = min(error_backoff * 2, MAX_ERROR_BACKOFF)
 
                 except Exception as e:
-                    logger.error(f"Error en run_killstream (R2Z2): {e}")
+                    # Algunas excepciones (ej. asyncio.TimeoutError) tienen str(e) vacío —
+                    # sin el tipo, el log queda "Error en run_killstream (R2Z2): " sin
+                    # ninguna pista de qué falló. type(e).__name__ siempre da algo útil.
+                    logger.error(f"Error en run_killstream (R2Z2): {type(e).__name__}: {e}")
                     await asyncio.sleep(error_backoff)
                     error_backoff = min(error_backoff * 2, MAX_ERROR_BACKOFF)
 

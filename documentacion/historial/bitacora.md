@@ -7,6 +7,110 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-22 (cuarta) — Diagnóstico en vivo en Oracle, `eve_online` global ON, log de zkill sin mensaje
+
+### Motivo
+
+El usuario pidió conectarse por SSH al servidor de producción (Oracle,
+`34.130.226.237`), reiniciar el bot, supervisar los logs y verificar que los
+archivos del servidor coincidan con el repo — análisis completo del bot en
+ejecución. Se hizo con la clave que compartió, en modo mayormente de
+diagnóstico (solo lectura salvo dos cambios puntuales, ver abajo).
+
+### Hallazgo principal: el 429 persistente NO es un rate-limit de minutos
+
+El traceback completo (antes truncado en los logs pegados por el usuario)
+reveló el error real:
+
+```
+discord.errors.HTTPException: 429 Too Many Requests (error code: 30034):
+Max number of daily application command creates has been reached (200)
+```
+
+Discord limita a **200 "creaciones" de comandos por día, por aplicación
+completa** (no por servidor) — un límite totalmente distinto al rate-limit
+de minutos que se venía asumiendo. `journalctl` confirmó que este error
+30034 apareció por primera vez a las **23:02 del 21 de julio**, antes de que
+empezara ninguno de los fixes de esta semana. Cada reinicio y cada `/sync`
+manual durante el incidente (antes y después del guard) sumó más intentos
+de "creación" contra esa cuota, hasta agotarla del todo.
+
+**Verificado en vivo:** tras el reinicio pedido por el usuario, 7 de los 8
+servidores sincronizaron sin problema. "SERVIDOR LUNA BOT" recibió otro 429
+casi de inmediato; se esperó el tiempo que Discord pidió (311.70s), y al
+reintentar solo, volvió a fallar con otro 429 (431.81s) — confirma que
+ningún reintento ni reinicio lo destraba: solo se resuelve esperando a que
+Discord resetee la cuota diaria (no es algo que el código controle).
+
+**Conclusión operativa:** no tocar `/sync`, `/togglemodulo` ni reiniciar el
+proceso por causa de "SERVIDOR LUNA BOT" el resto del día — cualquier
+intento nuevo compite por la misma cuota agotada y no ayuda. Los otros 7
+servidores están sanos.
+
+### Verificación de archivos del servidor vs repo
+
+`git rev-parse HEAD` idéntico en el servidor y en este entorno
+(`32955dc...`) — sin drift de código. Se encontraron dos diferencias reales:
+
+1. **`proyecto-luna/modules.json` con un cambio sin commitear en el
+   servidor:** `eve_online.enabled` en `false` → `true`. El usuario confirmó
+   que lo cambió él mismo manualmente. Se aplicó el mismo cambio en este
+   repo (ver abajo) para que quede versionado y no se pierda ni se revierta
+   en el próximo deploy.
+2. **`.env` sin `YTDL_COOKIEFILE`/`YTDL_DENO_PATH`** (pendiente desde el fix
+   de rutas hardcodeadas de `music.py`, nunca se había aplicado en el
+   servidor). Se agregaron directo en el `.env` de producción con los
+   valores reales (confirmados: ambos archivos —`cookies.txt` y el binario
+   de `deno`— existen en las rutas esperadas), con backup del `.env`
+   original (`.env.bak-20260722003202`) antes de tocarlo.
+
+### Cambios aplicados
+
+**`proyecto-luna/modules.json`:** `eve_online.enabled: false → true`
+(módulo EVE Online habilitado globalmente de nuevo — decisión del usuario,
+tomada directo en el servidor y ahora reflejada también en el repo).
+
+**`cogs/eve_online/zkill.py`:** el log `Error en run_killstream (R2Z2): {e}`
+salía **vacío** (`Error en run_killstream (R2Z2): `, sin nada después de
+los dos puntos) — algunas excepciones que caen en ese `except Exception`
+genérico (típicamente `asyncio.TimeoutError`) tienen `str(e)` vacío por
+diseño de Python, así que el log no daba ninguna pista de qué había
+fallado. Se agregó `type(e).__name__` al mensaje:
+`f"Error en run_killstream (R2Z2): {type(e).__name__}: {e}"`. Cambio
+puramente de diagnóstico — no altera el comportamiento del backoff/retry,
+que ya funcionaba correctamente (el loop de R2Z2 se recupera solo).
+
+### Archivos tocados
+
+| Archivo | Cambio |
+|---------|--------|
+| `proyecto-luna/modules.json` | `eve_online.enabled` → `true` (llevado del servidor al repo) |
+| `cogs/eve_online/zkill.py` | Log de error incluye `type(e).__name__` para no quedar vacío |
+| `.env` (solo en el servidor, no versionado) | Agregado `YTDL_COOKIEFILE` y `YTDL_DENO_PATH` |
+| `documentacion/historial/bitacora.md` | Esta entrada |
+
+### Verificación
+
+1. `python3 -c "import json; json.load(open('modules.json'))"` → JSON válido.
+2. `python -m py_compile cogs/eve_online/zkill.py` → sin errores.
+3. Confirmado en el servidor: `cookies.txt` y el binario de `deno` existen
+   en las rutas puestas en `.env` (`ls -la` antes de escribir el `.env`).
+4. **Pendiente:** el fix de `zkill.py` requiere un restart para tomar
+   efecto (Python no recarga código en caliente); no se reinició de nuevo
+   en esta sesión para no generar otro intento de sync inútil contra
+   "SERVIDOR LUNA BOT" — se puede desplegar en el próximo reinicio natural,
+   o antes si el usuario lo pide explícitamente.
+
+### Estado
+
+`modules.json` y `zkill.py`: implementados en working tree de
+`server-oracle`, pendiente de commit/push/pull. El `.env` del servidor ya
+tiene los valores nuevos aplicados directamente (no requiere deploy). El
+límite de 200 comandos/día para "SERVIDOR LUNA BOT" sigue sin resolverse —
+es exclusivamente cuestión de tiempo del lado de Discord.
+
+---
+
 ## 2026-07-22 (tercera) — Fix: `IntegrityError` real en `get_or_create_guild_config`/`update_guild_config`
 
 ### Motivo
