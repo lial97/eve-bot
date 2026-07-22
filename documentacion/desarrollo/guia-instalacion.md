@@ -89,6 +89,10 @@ DISCORD_TOKEN=el_token_que_copiaste_en_el_paso_4
 # --- Identificación ante zKillboard/ESI (evita bloqueos 403) ---
 BOT_USER_AGENT=LunaBot/1.0 (contacto: tu_email_o_link_de_discord)
 
+# --- Canal donde te llegan los reportes de /report (opcional, pero /report
+#     no funciona sin esto) — el ID de un canal de texto de TU servidor ---
+REPORT_CHANNEL_ID=
+
 # --- Reglas de moderación (opcional, valores por defecto razonables) ---
 NEW_ACCOUNT_DAYS=7
 INACTIVITY_DAYS=90
@@ -105,7 +109,7 @@ RIOT_API_KEY=
 # --- LunaGG: PUBG (opcional) ---
 PUBG_API_KEY=
 
-# --- Donaciones (opcional) ---
+# --- Donaciones (comando /donate, siempre activo — opcional dejar el default) ---
 PAYPAL_DONATE_URL=https://paypal.me/TU_LINK_AQUI
 
 # --- Redes sociales: Twitch/Kick/YouTube (opcional, módulo social) ---
@@ -163,7 +167,6 @@ en `true` salvo los que dependan de una API key que aún no tengas configurada
     "eve_online": { "enabled": true },
     "autorole": { "enabled": true },
     "lunagg": { "enabled": false },
-    "donate": { "enabled": true },
     "social": { "enabled": false }
   }
 }
@@ -172,6 +175,9 @@ en `true` salvo los que dependan de una API key que aún no tengas configurada
 `modules.json` controla qué cogs se **cargan al arrancar**. Activar o desactivar
 un módulo **por servidor** se hace después con `/togglemodulo` (sincroniza los
 slash commands de ese guild al momento).
+
+`/donate` y `/report` no aparecen acá — viven dentro del módulo `admin`
+(siempre cargado) y no se pueden desactivar por servidor.
 
 ## Paso 7 — Arrancar el bot
 

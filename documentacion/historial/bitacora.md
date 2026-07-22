@@ -7,6 +7,54 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-22 (sexta) — `/donate` deja de ser módulo + nuevo comando `/report`
+
+### Motivo
+
+`/donate` era su propio módulo (`cogs/donate.py`, entrada `donate` en
+`modules.json`), así que cualquier admin de servidor podía apagarlo con
+`/togglemodulo donate`. Decisión del dueño del bot: no tiene sentido un
+módulo entero para un comando informativo, y quiere que esté siempre
+disponible. De paso se pidió un comando para que cualquier usuario pueda
+reportarle un problema directo, sin pasar por los admins del servidor donde
+ocurrió.
+
+### Cambio
+
+- `cogs/donate.py` eliminado. `/donate` se movió tal cual (mismo embed) a
+  `cogs/admin.py`, dentro del cog `Admin` — que no tiene `interaction_check`
+  ni gating por módulo en ningún comando, así que queda fuera del sistema de
+  módulos por completo, igual que `/ayuda` o `/estado`.
+- `"donate"` eliminado de `modules.json`, `MODULE_EXTENSIONS` (`config.py`) y
+  `MODULE_COG_NAMES` (`utils/command_sync.py`).
+- Nuevo comando `/report <mensaje>` en `cogs/admin.py`: público (cualquier
+  miembro, cualquier servidor), cooldown manual de 60s por usuario (dict en
+  memoria, mismo estilo que `USER_HISTORY` de `automod_service.py`), reenvía
+  el mensaje como embed (autor, servidor, canal de origen) al canal fijo
+  `REPORT_CHANNEL_ID` (nueva variable en `.env`, mismo patrón de parseo que
+  `OWNER_GUILD_ID`). Sin esa variable configurada, responde con un error
+  claro al usuario en vez de fallar en silencio.
+
+### Verificación
+
+- `py_compile` + import de `config`, `database`, `utils.command_sync`,
+  `cogs.admin` sin errores.
+- Se cargó `cogs.admin` en una instancia real de `commands.Bot` (sin
+  conectar a Discord) y se confirmó `donate`/`report` en `bot.tree.get_commands()`
+  sin colisión de nombres con comandos existentes.
+- `uv run pytest tests/` sigue en verde (no se tocó lo que cubren esos tests).
+- Grep de `cogs.donate`/`"Donate"` en todo el repo: sin referencias
+  huérfanas fuera de este historial.
+
+### Estado
+
+Implementado en working tree de `server-oracle`, pendiente de
+commit/push/pull/reinicio en Oracle. Falta rellenar `REPORT_CHANNEL_ID` en
+el `.env` de producción para que `/report` funcione ahí (no tiene valor por
+defecto).
+
+---
+
 ## 2026-07-22 (quinta) — Resueltos los 33 hallazgos de severidad media/baja de la auditoría (100% cerrada)
 
 ### Motivo

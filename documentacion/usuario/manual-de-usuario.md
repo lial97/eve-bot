@@ -100,6 +100,7 @@ No hay `/prestige enable` ni `/prestige disable`.
 | Comando | Qué hace |
 |---|---|
 | `/timestamp <día> <mes> <año> <hora> <minuto> <estilo>` | Genera un timestamp con formato nativo de Discord. |
+| `/report <mensaje>` | Reporta un problema o sugerencia directo al dueño del bot (no a los admins de tu servidor). Máximo un reporte por minuto por persona. |
 
 ## 8. Música
 
@@ -177,8 +178,9 @@ No existe `/lunagg enable` / `disable`.
 |---|---|
 | `/donate` | Muestra el link de PayPal para apoyar el bot (mensaje efímero, solo lo ves tú). |
 
-El enlace se configura con `PAYPAL_DONATE_URL` en el `.env`. El módulo se activa o
-desactiva con `/togglemodulo donate`.
+El enlace se configura con `PAYPAL_DONATE_URL` en el `.env`. `/donate` vive
+dentro del cog de administración y siempre está disponible — no es un módulo
+y no se puede desactivar con `/togglemodulo`.
 
 ## 13. Redes sociales (`/social`)
 

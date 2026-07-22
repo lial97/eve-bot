@@ -90,10 +90,11 @@ con todas las variables en [`proyecto-luna/.env.example`](../../proyecto-luna/.e
 | `ANTHROPIC_API_KEY` | Fit advisor dentro de `eve_online` (`/fit`) |
 | `RIOT_API_KEY` | Módulo `lunagg`, comandos `/lol` y `/tft` |
 | `PUBG_API_KEY` | Módulo `lunagg`, comando `/pubg` |
-| `PAYPAL_DONATE_URL` | Módulo `donate`, comando `/donate` (tiene un placeholder por defecto) |
+| `PAYPAL_DONATE_URL` | Comando `/donate` (siempre activo, tiene un placeholder por defecto) |
 | `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | Módulo `social`, alertas de Twitch |
 | `KICK_CLIENT_ID`, `KICK_CLIENT_SECRET` | Módulo `social`, alertas de Kick |
 | `YOUTUBE_API_KEY` | Módulo `social`, opcional — el RSS de YouTube funciona sin ella |
+| `REPORT_CHANNEL_ID` | Comando `/report` (siempre activo) — canal de Discord donde te llegan los reportes de cualquier servidor. Sin esto configurado, `/report` responde con un error claro en vez de fallar en silencio. |
 
 ### Canales y roles
 

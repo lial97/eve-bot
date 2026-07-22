@@ -34,7 +34,6 @@ eve-bot/
 │   │   ├── music.py
 │   │   ├── autorole.py
 │   │   ├── lunaGG.py
-│   │   ├── donate.py
 │   │   ├── social.py          # Alertas Twitch / YouTube / Kick
 │   │   └── eve_online/        # Paquete: agrupa todo lo de EVE Online
 │   │       ├── __init__.py
@@ -93,7 +92,7 @@ sube cada guild (tabla `guild_modules` + `is_module_enabled`).
 
 | Módulo (`modules.json`) | Cog(s) | Función |
 |---|---|---|
-| `admin` | `Admin` | `/ayuda`, `/config`, `/modulos`, `/recargar`, `/togglemodulo`, `/sync`, `/limpiarsync`, `/estado` |
+| `admin` | `Admin` | `/ayuda`, `/config`, `/modulos`, `/recargar`, `/togglemodulo`, `/sync`, `/limpiarsync`, `/estado`, `/donate`, `/report` |
 | `welcome` | `Welcome` | Mensaje de bienvenida automático y configurable (`/welcome ...`) |
 | `moderation` | `Moderation` | Kick/ban/timeout/warn/verify + AutoMod por puntaje de riesgo (texto e imágenes vía OCR) |
 | `roles` | `Roles` | Rol automático de inactividad (`/inactividad` fuerza la revisión) |
@@ -103,8 +102,12 @@ sube cada guild (tabla `guild_modules` + `is_module_enabled`).
 | `eve_online` | `Zkill`, `Prices`, `EventsEve`, `FitAdvisor` | Todo lo relacionado con EVE Online, unificado en un solo módulo activable |
 | `autorole` | `AutoRole` | Asigna un rol automáticamente a nuevos miembros |
 | `lunagg` | `LunaGG` | Perfiles de LoL/TFT/PUBG estilo OP.GG (`/lol`, `/tft`, `/pubg`) |
-| `donate` | `Donate` | `/donate` — link de PayPal (`PAYPAL_DONATE_URL`) |
 | `social` | `Social` | Alertas de Twitch/YouTube/Kick por servidor (`/social channel`, `/social media`, `/social status`) |
+
+`/donate` y `/report` no tienen módulo propio: viven directo en el cog `Admin`
+(no en `modules.json`) a propósito, para que ningún admin de servidor los
+pueda apagar con `/togglemodulo` — `Admin` es el único cog que no tiene
+`interaction_check`/gating por módulo en ninguno de sus comandos.
 
 ### Por qué `eve_online` agrupa 4 cogs
 

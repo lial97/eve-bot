@@ -58,6 +58,12 @@ OWNER_IDS = _parse_owner_ids()
 _owner_guild_id_raw = os.getenv("OWNER_GUILD_ID")
 OWNER_GUILD_ID = _parse_int_env("OWNER_GUILD_ID", _owner_guild_id_raw) if _owner_guild_id_raw else None
 
+# Canal de Discord donde llegan los reportes de /report (cogs/admin.py).
+# Cualquier miembro de cualquier servidor puede usar /report; el mensaje se
+# reenvía como embed a este canal fijo, sea cual sea el servidor de origen.
+_report_channel_id_raw = os.getenv("REPORT_CHANNEL_ID")
+REPORT_CHANNEL_ID = _parse_int_env("REPORT_CHANNEL_ID", _report_channel_id_raw) if _report_channel_id_raw else None
+
 # ----------------------------------------------------------------
 #  IDENTIFICACIÓN ANTE APIs EXTERNAS
 # ----------------------------------------------------------------
@@ -185,6 +191,7 @@ MODULE_EXTENSIONS = {
     "eve_online": "cogs.eve_online",  # Módulo unificado de EVE Online
     "autorole":   "cogs.autorole",    # Asignación automática de roles a nuevos miembros
     "lunagg":     "cogs.lunaGG",      # Estadísticas de LoL, TFT y PUBG
-    "donate":     "cogs.donate",      # Comandos de donación
     "social":     "cogs.social",      # Alertas Twitch / YouTube / Kick
+    # "donate" no está acá a propósito: /donate vive en cogs.admin (siempre
+    # cargado, no es un módulo desactivable) — ver cogs/admin.py.
 }

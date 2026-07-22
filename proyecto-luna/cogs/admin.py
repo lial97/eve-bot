@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Any
 
@@ -8,8 +9,16 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from config import MODULE_EXTENSIONS, OWNER_IDS
+from config import MODULE_EXTENSIONS, OWNER_IDS, PAYPAL_DONATE_URL, REPORT_CHANNEL_ID
 from utils.checks import is_bot_owner
+
+# Cooldown de /report por usuario — evita que el canal de reportes del dueño
+# se llene si alguien manda el comando en bucle. Dict simple en memoria
+# (mismo estilo que USER_HISTORY en services/automod_service.py), no hace
+# falta persistirlo: reiniciar el bot resetea el cooldown, que es aceptable
+# para algo tan liviano.
+REPORT_COOLDOWN_SECONDS = 60
+_last_report_at: dict[int, float] = {}
 
 # Descripciones cortas para que /modulos sea autoexplicativo y para mostrar en el
 # autocompletado de /togglemodulo y /recargar (antes module_name era texto libre sin
@@ -488,6 +497,102 @@ class Admin(commands.Cog):
     async def estado_slash(self, interaction: discord.Interaction):
         """/estado — muestra servidor y módulos activos."""
         await self._send_status_embed(interaction)
+
+    # -------------------------------------------------------------------------
+    # Slash commands: donate y report
+    #
+    # Ambos viven en Admin (no en su propio módulo) a propósito: Admin no
+    # tiene interaction_check ni gating de check_module_enabled en ningún
+    # comando, así que estos dos quedan fuera del sistema de módulos por
+    # completo — ningún admin de servidor los puede apagar con
+    # /togglemodulo, igual que /ayuda, /estado y /modulos.
+    # -------------------------------------------------------------------------
+
+    @app_commands.command(name="donate", description="Muestra el link para apoyar a Luna Bot con una donación")
+    async def donate_slash(self, interaction: discord.Interaction):
+        """/donate — muestra el link de PayPal, solo visible para quien lo usa."""
+        embed = discord.Embed(
+            title="Apoya a Luna Bot",
+            description=(
+                "Si te gusta el bot y quieres ayudar a mantenerlo funcionando "
+                "(hosting, mantenimiento, nuevas funciones), puedes hacer una "
+                "donación aquí:"
+            ),
+            color=discord.Color.gold(),
+        )
+        embed.add_field(name="PayPal", value=PAYPAL_DONATE_URL, inline=False)
+        embed.set_footer(text="¡Gracias por tu apoyo, sea cual sea la cantidad!")
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    @app_commands.command(name="report", description="Reporta un problema o sugerencia directamente al dueño del bot")
+    @app_commands.describe(mensaje="Describe el problema o sugerencia")
+    async def report_slash(self, interaction: discord.Interaction, mensaje: app_commands.Range[str, 1, 1000]):
+        """/report <mensaje> — reenvía el mensaje como embed a REPORT_CHANNEL_ID (.env)."""
+        if interaction.guild is None:
+            await interaction.response.send_message("Este comando solo funciona en servidores.", ephemeral=True)
+            return
+
+        mensaje = mensaje.strip()
+        if not mensaje:
+            await interaction.response.send_message("El mensaje no puede estar vacío.", ephemeral=True)
+            return
+
+        now = time.monotonic()
+        elapsed = now - _last_report_at.get(interaction.user.id, 0.0)
+        if elapsed < REPORT_COOLDOWN_SECONDS:
+            wait = round(REPORT_COOLDOWN_SECONDS - elapsed)
+            await interaction.response.send_message(
+                f"Ya enviaste un reporte hace poco. Espera {wait}s antes de enviar otro.",
+                ephemeral=True,
+            )
+            return
+
+        if not REPORT_CHANNEL_ID:
+            logging.warning("Intento de /report sin REPORT_CHANNEL_ID configurado (usuario=%s)", interaction.user.id)
+            await interaction.response.send_message(
+                "No se pudo enviar el reporte: el dueño del bot no configuró un canal de reportes.",
+                ephemeral=True,
+            )
+            return
+
+        channel = self.bot.get_channel(REPORT_CHANNEL_ID)
+        if channel is None:
+            try:
+                channel = await self.bot.fetch_channel(REPORT_CHANNEL_ID)
+            except discord.HTTPException:
+                channel = None
+
+        if not isinstance(channel, (discord.TextChannel, discord.Thread)):
+            logging.error("REPORT_CHANNEL_ID=%s no es un canal de texto accesible por el bot", REPORT_CHANNEL_ID)
+            await interaction.response.send_message(
+                "No se pudo enviar el reporte en este momento. Intenta más tarde.",
+                ephemeral=True,
+            )
+            return
+
+        embed = discord.Embed(
+            title="📩 Nuevo reporte",
+            description=mensaje,
+            color=discord.Color.red(),
+            timestamp=discord.utils.utcnow(),
+        )
+        embed.add_field(name="De", value=f"{interaction.user} ({interaction.user.id})", inline=False)
+        embed.add_field(name="Servidor", value=f"{interaction.guild.name} ({interaction.guild.id})", inline=True)
+        origin_channel = f"#{interaction.channel}" if interaction.channel else "—"
+        embed.add_field(name="Canal", value=origin_channel, inline=True)
+
+        try:
+            await channel.send(embed=embed)
+        except discord.HTTPException:
+            logging.exception("No se pudo entregar el reporte de %s al canal configurado", interaction.user.id)
+            await interaction.response.send_message(
+                "No se pudo enviar el reporte en este momento. Intenta más tarde.",
+                ephemeral=True,
+            )
+            return
+
+        _last_report_at[interaction.user.id] = now
+        await interaction.response.send_message("✅ Tu reporte fue enviado. ¡Gracias!", ephemeral=True)
 
     # -------------------------------------------------------------------------
     # Slash commands: gestión de módulos

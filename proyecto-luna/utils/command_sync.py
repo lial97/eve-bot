@@ -24,8 +24,9 @@ MODULE_COG_NAMES = {
     "eve_online": ["Zkill", "Prices", "EventsEve", "FitAdvisor"],
     "autorole": ["AutoRole"],
     "lunagg": ["LunaGG"],
-    "donate": ["Donate"],
     "social": ["Social"],
+    # "donate" no está acá a propósito: /donate vive en el cog Admin, que
+    # nunca se filtra por módulo (ver MODULE_EXTENSIONS en config.py).
 }
 
 # Comandos del cog Owner: viven en el árbol en memoria, pero en Discord solo
