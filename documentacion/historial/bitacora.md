@@ -7,6 +7,92 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-22 — Guard contra `/sync` repetido sobre un guild con sync en curso
+
+### Motivo
+
+Tras desplegar el fix de la entrada "(novena)" (commit `8d1d123`) y reiniciar
+el bot en Oracle, el usuario pegó los logs del arranque: los 12 cogs
+cargaron bien, `on_ready` **no** se volvió a disparar (confirma que el fix
+del incidente original funciona — no aparece el log "se disparó de nuevo
+(reconexión)"), y 6 de los 7 servidores sincronizaron sus comandos sin
+problema. El servidor "SERVIDOR LUNA BOT" sí volvió a dar 429 — pero esa era
+la conclusión esperada: ese guild venía arrastrando la deuda de rate-limit
+del incidente original (documentado en la entrada "(octava)"), y Discord
+trackea ese castigo del lado de su API por guild, no se resetea porque el
+bot reinicie o el código se corrija.
+
+Lo que sí resultó ser un problema nuevo: en el log se veían intentos de sync
+repetidos contra **ese mismo servidor en solitario** (sin pasar por los
+demás guilds), separados por 40s y luego 2min, sin ningún patrón que
+encajara con `on_ready` (recorre todos los guilds) ni con `/sync` sin
+`guild_id` (ídem). Preguntado directamente, el usuario confirmó: estuvo
+ejecutando `/sync` manualmente varias veces contra ese servidor mientras
+seguía en la ventana de espera del 429 anterior. Cada intento nuevo suma
+otro PUT al mismo endpoint ya castigado por Discord, lo que puede alargar la
+espera en vez de acortarla — un admin impaciente reintentando sin saberlo
+empeora el problema que está tratando de resolver.
+
+### Fix: guard de "sync en curso" por guild
+
+**`utils/command_sync.py`:** nuevo set a nivel de módulo `_syncing_guilds:
+set[int]`. `sync_guild_commands(bot, guild)` ahora:
+1. Si `guild.id` ya está en el set, loguea un warning y retorna `False` sin
+   tocar `bot.tree` ni hacer ningún request — no encola un segundo PUT
+   contra un endpoint que ya está en backoff.
+2. Si no, agrega `guild.id` al set, corre la lógica de siempre dentro de un
+   `try/finally`, y **siempre** lo saca del set al terminar (éxito, error
+   interno, o lo que sea) — así un fallo no deja el guild bloqueado para
+   sync futuros indefinidamente.
+3. La firma cambió de `-> None` a `-> bool`: `True` si el sync corrió,
+   `False` si se omitió por haber uno en curso. Los llamadores que no les
+   importa el resultado (`on_ready`, `on_guild_join`, `/togglemodulo`,
+   `ModuleToggleSelect.callback`, `/config module`) no necesitaron cambios —
+   simplemente ignoran el valor de retorno, igual que antes ignoraban el
+   `None` implícito.
+
+**`cogs/admin.py`:** `/sync` (rama de un solo guild) y `/limpiarsync` ahora
+revisan el `bool` devuelto por `sync_guild_commands`; si es `False`, le
+avisan al usuario con un mensaje explícito en vez de reportar éxito falso:
+"⏳ Ya hay un sync en curso para **{guild}**... Volver a intentarlo ahora no
+lo acelera — al contrario, puede sumar otro 429 y alargar la espera."
+
+### Archivos tocados
+
+| Archivo | Cambio |
+|---------|--------|
+| `utils/command_sync.py` | `_syncing_guilds` (set de guild_ids con sync en curso); `sync_guild_commands` ahora devuelve `bool` y se guarda con `try/finally` |
+| `cogs/admin.py` | `/sync` y `/limpiarsync` avisan con mensaje claro si el sync se omitió por estar ya en curso |
+| `documentacion/historial/bitacora.md` | Esta entrada |
+
+### Verificación
+
+1. `python -m py_compile` sobre todo el proyecto → sin errores.
+2. Prueba directa del guard (sin tocar Discord real, con un `bot`/`tree`
+   simulados):
+   - Guild ya marcado como "syncing" → `sync_guild_commands` devuelve
+     `False` de inmediato y **no** llama a ningún método de `bot.tree`
+     (verificado con un objeto que revienta si se le llama cualquier
+     atributo).
+   - Camino feliz (nadie más sincronizando) → devuelve `True` y el guild
+     queda limpio de `_syncing_guilds` al terminar.
+   - Camino con excepción interna (`bot.tree.clear_commands` lanza
+     `RuntimeError`) → devuelve `False` y el guild **igual** queda limpio
+     de `_syncing_guilds` (confirma que el `finally` cubre también el caso
+     de error, no solo el éxito).
+3. **Pendiente de confirmar en producción:** que reintentar `/sync` contra
+   "SERVIDOR LUNA BOT" mientras siga en su ventana de 429 actual ahora
+   muestre el mensaje de aviso en vez de disparar otro PUT. Por lo demás, el
+   429 de ese servidor específico solo se resuelve esperando — no hay acción
+   de código que lo acelere.
+
+### Estado
+
+Implementado en working tree de `server-oracle`, pendiente de
+commit/push/pull/reinicio en Oracle.
+
+---
+
 ## 2026-07-21 (novena) — Resueltos los 9 hallazgos de severidad alta de la auditoría
 
 ### Motivo

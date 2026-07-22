@@ -30,6 +30,16 @@ MODULE_COG_NAMES = {
 # se suben al guild OWNER_GUILD_ID. Así nadie más los ve en el autocompletado.
 OWNER_ONLY_COMMANDS = ("broadcast",)
 
+# Guilds con un sync en curso ahora mismo (bulk-overwrite PUT en vuelo).
+# Sin esto, si el PUT de un guild queda esperando el backoff de un 429 (puede
+# tardar varios minutos) y alguien dispara otro sync para ESE MISMO guild
+# mientras tanto (ej. /sync repetido con impaciencia, o /togglemodulo +
+# /sync casi al mismo tiempo), el segundo intento suma otro PUT al mismo
+# endpoint ya castigado — alarga la espera en vez de acortarla. Visto en
+# producción: reintentos manuales de /sync contra un guild que seguía en
+# cola de 429 desde un intento anterior.
+_syncing_guilds: set[int] = set()
+
 
 async def clear_global_commands(bot) -> int:
     """
@@ -50,7 +60,7 @@ async def clear_global_commands(bot) -> int:
     return len(global_cmds)
 
 
-async def sync_guild_commands(bot, guild) -> None:
+async def sync_guild_commands(bot, guild) -> bool:
     """
     Registra en Discord SOLO los comandos de los módulos que están activos
     para ESTE servidor específico. Antes, los 46 comandos se registraban
@@ -71,7 +81,18 @@ async def sync_guild_commands(bot, guild) -> None:
     Se debe llamar: al iniciar el bot (para cada guild), al entrar a un
     servidor nuevo, y cada vez que /togglemodulo o /config module cambian
     el estado de un módulo para un guild.
+
+    Devuelve True si el sync se ejecutó, False si se omitió porque ya había
+    uno en curso para este guild (ver _syncing_guilds).
     """
+    if guild.id in _syncing_guilds:
+        logger.warning(
+            "sync_guild_commands: ya hay un sync en curso para %s (%s) — se omite este pedido.",
+            guild.name, guild.id,
+        )
+        return False
+
+    _syncing_guilds.add(guild.id)
     try:
         bot.tree.clear_commands(guild=guild)
         bot.tree.copy_global_to(guild=guild)
@@ -121,7 +142,11 @@ async def sync_guild_commands(bot, guild) -> None:
             len(synced),
             [c.name for c in synced],
         )
+        return True
     except Exception:
         # Un fallo al sincronizar un guild puntual no debe tumbar el bot
         # ni impedir que se sincronicen los demás servidores.
         logger.exception("Error sincronizando comandos por-guild para %s (%s)", guild.name, guild.id)
+        return False
+    finally:
+        _syncing_guilds.discard(guild.id)

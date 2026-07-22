@@ -721,7 +721,15 @@ class Admin(commands.Cog):
                     )
                     return
 
-                await sync_guild_commands(self.bot, guild)
+                did_sync = await sync_guild_commands(self.bot, guild)
+                if not did_sync:
+                    await interaction.followup.send(
+                        f"⏳ Ya hay un sync en curso para **{guild.name}** (probablemente esperando "
+                        "el backoff de un rate-limit anterior de Discord). Volver a intentarlo ahora "
+                        "no lo acelera — al contrario, puede sumar otro 429 y alargar la espera. "
+                        "Esperá unos minutos y probá de nuevo.",
+                        ephemeral=True)
+                    return
                 await interaction.followup.send(
                     f"✅ Comandos sincronizados localmente en **{guild.name}** (según sus módulos activos). Son instantáneos.",
                     ephemeral=True)
@@ -786,7 +794,14 @@ class Admin(commands.Cog):
                 )
                 return
 
-            await sync_guild_commands(self.bot, guild)
+            did_sync = await sync_guild_commands(self.bot, guild)
+            if not did_sync:
+                await interaction.followup.send(
+                    f"⏳ Ya hay un sync en curso para **{guild.name}** (probablemente esperando "
+                    "el backoff de un rate-limit anterior de Discord). Esperá unos minutos y probá de nuevo.",
+                    ephemeral=True)
+                return
+
             await interaction.followup.send(
                 f"✅ Comandos de **{guild.name}** reconstruidos según sus módulos activos. "
                 f"Si siguen apareciendo duplicados en el cliente, cierra y vuelve a abrir Discord.",
