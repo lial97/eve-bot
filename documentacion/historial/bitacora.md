@@ -102,6 +102,92 @@ commiteados localmente `89e0d0e` (el fix) y `b860c0b` (esta bitácora),
 
 ---
 
+## 2026-07-23 (decimotercera) — `/zkill sistema` pasa a ser suscripción en vivo + identidad en el título de todos los avisos
+
+### Motivo
+
+El usuario probó `/zkill sistema` (el reporte histórico bajo demanda,
+fuente de las dos entradas anteriores) y pidió dos cambios:
+
+1. Que funcione **igual que el resto del grupo `/zkill`** (corporación,
+   alianza, personaje): una suscripción — se añade el sistema a la
+   watchlist una vez, y a partir de ahí se genera un aviso automático cada
+   vez que ocurre una kill ahí. No un comando que hay que volver a ejecutar
+   cada vez para pedir "qué pasó últimamente".
+2. Que los avisos de zKill (todos, no solo los de sistema) sean más fáciles
+   de identificar de un vistazo: la corp/alianza/personaje involucrado ya
+   se mostraba, pero como field a mitad del embed — pidió que esa
+   identidad esté en el **título**.
+
+### Cambio 1 — `/zkill sistema` ahora es una suscripción
+
+Se reemplazó el comando entero: en vez de resolver el sistema y golpear la
+API clásica de zKillboard bajo demanda (el código que causó los dos
+incidentes de las entradas décima/duodécima — timeouts en cascada y
+embeds sobre el límite de 1024 caracteres), ahora sigue exactamente el
+mismo patrón que `add_corp`/`add_alliance`/`add_char`: resuelve el nombre a
+`system_id` vía ESI (reutiliza `resolve_system_id`, ya existía) y lo guarda
+en la watchlist con `entity_type="system"` — sin migración de base de
+datos, la columna ya era un `String(20)` libre.
+
+El matching en vivo ocurre en `process_killmail` (el método que ya procesa
+CADA killmail del stream de R2Z2 contra la watchlist para
+personaje/corporación/alianza): se agregó una rama para `entity_type ==
+"system"` que compara contra `killmail["solar_system_id"]`. Como un
+sistema vigilado no es ni "pérdida" ni "kill" de ninguna entidad propia —es
+solo "pasó algo en un lugar que me importa"— se introdujo un tercer estado
+(`kind = "system"`) que:
+- no depende de los toggles `zkill_show_kills`/`zkill_show_losses` (esos
+  solo tienen sentido para personaje/corp/alianza): un sistema vigilado
+  siempre se avisa, sujeto solo al filtro de valor mínimo.
+- se distingue visualmente con su propio color/ícono (dorado, ⚔️
+  "Actividad") en vez de forzarlo a verde "Kill" o rojo "Pérdida", que
+  serían engañosos ahí.
+
+`/zkill list` ahora también muestra los sistemas vigilados. `/zkill
+remove` no necesitó cambios (ya buscaba por `entity_id` sin importar el
+tipo).
+
+Se eliminó todo el código del reporte bajo demanda que ya no se usa:
+`fetch_system_kills` y `fetch_killmail_esi` (`utils/eve_api.py`), y la
+constante `ZKB_API_BASE` — `resolve_system_id` se mantiene porque el nuevo
+comando de suscripción también necesita resolver el nombre a `system_id`.
+
+### Cambio 2 — identidad + sistema en el título de todos los avisos de zKill
+
+En `send_kill_embed` (compartido por TODAS las notificaciones de zKill:
+personaje, corporación, alianza y ahora sistema), el título pasó de un
+genérico "💀 Pérdida Detectada" / "🚀 Nueva Kill" a incluir la identidad de
+la víctima y el sistema directamente:
+
+```
+{💀 Pérdida | 🚀 Kill | ⚔️ Actividad} — {alianza|corporación|piloto} ({nave}) en {sistema}
+```
+
+Se prioriza alianza > corporación > piloto (el nivel más agregado y rápido
+de reconocer en un canal con varios avisos seguidos) — esos mismos datos
+ya estaban disponibles como fields, no hizo falta ninguna llamada nueva a
+ESI, solo reordenar la presentación.
+
+### Verificación
+
+- `python3 -m py_compile` sobre `cogs/eve_online/zkill.py` y
+  `utils/eve_api.py`: sin errores.
+- Repaso manual de la lógica any_loss/any_kill/any_system para los casos:
+  solo sistema, sistema + pérdida combinados, y kill puro — el `kind`
+  resultante y el filtro de "cuándo mostrar" se comportan como se espera.
+- Pendiente: no se probó en vivo contra producción todavía (hace falta
+  actividad real en un sistema vigilado, o un personaje/corp en la
+  watchlist, para confirmar el embed final en Discord).
+
+### Estado
+
+Corregido y commiteado junto con esta entrada. El usuario se encarga del
+push/pull/restart en Oracle, igual que con los cambios anteriores de esta
+sesión.
+
+---
+
 ## 2026-07-23 (duodécima) — `/zkill sistema` reventaba con embeds de más de 8 kills
 
 ### Motivo

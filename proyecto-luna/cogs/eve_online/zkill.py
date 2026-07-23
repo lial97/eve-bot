@@ -14,10 +14,7 @@ from database import (
 )
 from utils.checks import check_module_enabled
 from services.logging_service import LoggingService
-from utils.eve_api import (
-    ZKILL_R2Z2_BASE, get_esi_name, DEFAULT_HEADERS,
-    resolve_system_id, fetch_system_kills, fetch_killmail_esi,
-)
+from utils.eve_api import ZKILL_R2Z2_BASE, get_esi_name, DEFAULT_HEADERS, resolve_system_id
 from utils.helpers import format_isk
 
 logger = logging.getLogger(__name__)
@@ -193,15 +190,21 @@ class Zkill(commands.Cog):
         attacker_corps = {a.get("corporation_id") for a in attackers if a.get("corporation_id")}
         attacker_alliances = {a.get("alliance_id") for a in attackers if a.get("alliance_id")}
 
+        solar_system_id = killmail.get("solar_system_id")
+
         # Obtener toda la watchlist global para cruzar datos de forma eficiente
         full_watchlist = await asyncio.to_thread(get_watchlist, )
 
-        # Mapa de guild_id -> lista de coincidencias (is_loss, entity_name)
+        # Mapa de guild_id -> lista de coincidencias (is_loss, is_system_match).
+        # is_system_match distingue un match por "sistema vigilado" (nadie de
+        # tu watchlist es víctima ni atacante, solo pasó ahí) de un match real
+        # de personaje/corp/alianza — ver el uso más abajo.
         guilds_to_notify = {}
 
         for item in full_watchlist:
             matched = False
             is_loss = False
+            is_system_match = False
 
             if item.entity_type == "character":
                 if item.entity_id == victim_char:
@@ -221,11 +224,15 @@ class Zkill(commands.Cog):
                     is_loss = True
                 elif item.entity_id in attacker_alliances:
                     matched = True
+            elif item.entity_type == "system":
+                if item.entity_id == solar_system_id:
+                    matched = True
+                    is_system_match = True
 
             if matched:
                 if item.guild_id not in guilds_to_notify:
                     guilds_to_notify[item.guild_id] = []
-                guilds_to_notify[item.guild_id].append(is_loss)
+                guilds_to_notify[item.guild_id].append((is_loss, is_system_match))
 
         for guild_id, matches in guilds_to_notify.items():
             if not await asyncio.to_thread(is_module_enabled, guild_id, "eve_online"):
@@ -244,8 +251,13 @@ class Zkill(commands.Cog):
             if value < config.zkill_min_value:
                 continue
 
-            any_loss = any(matches)
-            any_kill = any(not m for m in matches)
+            # any_loss/any_kill ignoran los matches que son SOLO por sistema
+            # (is_system_match=True): un sistema vigilado no implica que tu
+            # personaje/corp/alianza sea víctima o atacante, así que no debe
+            # contar para esas categorías.
+            any_loss = any(is_loss for is_loss, is_sys in matches if not is_sys)
+            any_kill = any((not is_loss) and not is_sys for is_loss, is_sys in matches)
+            any_system = any(is_sys for _, is_sys in matches)
 
             # Si la misma killmail matchea a la vez un loss Y un kill de la
             # watchlist de este guild (ej. "MiCorp" como víctima y "Enemiga"
@@ -256,15 +268,28 @@ class Zkill(commands.Cog):
             # show_kills en True) debería haber mostrado igual la notificación.
             show_for_kill = any_kill and config.zkill_show_kills
             show_for_loss = any_loss and config.zkill_show_losses
-            if not show_for_kill and not show_for_loss:
+            # Un sistema vigilado no es "kill" ni "loss" de tu entidad — es
+            # otro tipo de aviso ("pasó algo en este sistema") que no depende
+            # de esos dos toggles, que solo aplican a personaje/corp/alianza.
+            if not show_for_kill and not show_for_loss and not any_system:
                 continue
 
             channel = guild.get_channel(config.killmails_channel)
             if channel:
-                await self.send_kill_embed(channel, kill_id, killmail, zkb, is_loss=any_loss)
+                if any_loss:
+                    kind = "loss"
+                elif any_kill:
+                    kind = "kill"
+                else:
+                    kind = "system"
+                await self.send_kill_embed(channel, kill_id, killmail, zkb, kind=kind)
 
-    async def send_kill_embed(self, channel, kill_id, killmail, zkb, is_loss=False):
-        """Construye y envía el embed enriquecido."""
+    async def send_kill_embed(self, channel, kill_id, killmail, zkb, kind="kill"):
+        """
+        Construye y envía el embed enriquecido. kind es "loss" (perdiste algo),
+        "kill" (mataste algo) o "system" (solo un sistema vigilado matcheó —
+        ver process_killmail; no es ni kill ni loss de ninguna entidad tuya).
+        """
         victim = killmail.get("victim", {})
 
         # Enriquecimiento vía ESI (con caché interna en eve_api.py)
@@ -280,8 +305,19 @@ class Zkill(commands.Cog):
         value = zkb.get("totalValue", 0.0)
         attackers_count = len(killmail.get("attackers", []))
 
-        color = discord.Color.red() if is_loss else discord.Color.green()
-        title = "💀 Pérdida Detectada" if is_loss else "🚀 Nueva Kill"
+        colors = {"loss": discord.Color.red(), "kill": discord.Color.green(), "system": discord.Color.gold()}
+        labels = {"loss": "💀 Pérdida", "kill": "🚀 Kill", "system": "⚔️ Actividad"}
+        color = colors[kind]
+        label = labels[kind]
+
+        # La corp/alianza/piloto de la killmail ya se mostraba como field más
+        # abajo, pero quedaba "a la mitad" del embed — para identificar de un
+        # vistazo a quién pertenece (útil con varios avisos seguidos en el
+        # canal) esa misma identidad va ahora en el TÍTULO junto con el
+        # sistema. Se prioriza alianza > corporación > piloto porque es el
+        # nivel más agregado y más rápido de reconocer.
+        identity = alliance_name if alliance_name != "N/A" else (corp_name if corp_name != "N/A" else victim_name)
+        title = f"{label} — {identity} ({ship_name}) en {system_name}"
 
         embed = discord.Embed(
             title=title,
@@ -344,18 +380,30 @@ class Zkill(commands.Cog):
                    f"Mostrar pérdidas: {'Sí' if config.zkill_show_losses else 'No'}")
             await interaction.response.send_message(msg, ephemeral=True)
 
-    @zkill_group.command(name="sistema", description="Reporte de actividad reciente (kills) en un sistema solar")
+    @zkill_group.command(name="sistema", description="Añade un sistema solar a la lista de seguimiento de zKill")
     @app_commands.describe(sistema="Nombre exacto del sistema (ej: Jita, Uedama, J115405)")
-    async def zkill_system_report(self, interaction: discord.Interaction, sistema: str):
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.checks.has_permissions(administrator=True)
+    async def add_system(self, interaction: discord.Interaction, sistema: str):
         """
-        Comando público (no requiere admin, a diferencia del resto del grupo):
-        útil para chequear rápido si hay actividad en un sistema puntual —
-        p.ej. un wormhole propio (¿entraron y mataron a alguien?) o un hub
-        concurrido como Jita/Uedama (¿están gankeando ahora mismo?).
-        No depende de la watchlist ni del canal configurado: consulta zKillboard
-        directamente bajo demanda.
+        Igual que add_corp/add_alliance/add_char: suscribe un sistema a la
+        watchlist. A partir de ahí, cada killmail que pase por el stream de
+        R2Z2 con ese solar_system_id dispara una notificación automática en
+        el canal configurado — sin depender de ninguna consulta bajo demanda
+        a la API clásica de zKillboard (la versión anterior de este comando
+        hacía eso, y fue la fuente de los dos incidentes de producción del
+        23/07: timeouts en cascada y embeds que superaban el límite de 1024
+        caracteres de Discord). Reutiliza exactamente el mismo pipeline
+        battle-tested que ya usan corporación/alianza/personaje:
+        process_killmail + send_kill_embed sobre el stream en vivo.
         """
-        await interaction.response.defer(ephemeral=False)
+        config = await asyncio.to_thread(get_or_create_guild_config, interaction.guild.id)
+        if not config.killmails_channel:
+            return await interaction.response.send_message(
+                "Primero debes configurar el canal de killmails con `/config channel`.", ephemeral=True
+            )
+
+        await interaction.response.defer()
 
         resolved = await resolve_system_id(sistema)
         if not resolved:
@@ -365,84 +413,20 @@ class Zkill(commands.Cog):
             )
 
         system_id = resolved["system_id"]
-        system_name = resolved["name"]
-        system_url = f"https://zkillboard.com/system/{system_id}/"
-
-        kills = await fetch_system_kills(system_id, limit=10)
-        if kills is None:
-            return await interaction.followup.send(
-                "❌ No se pudo consultar zKillboard en este momento. Intenta de nuevo más tarde."
-            )
-
-        if not kills:
-            embed = discord.Embed(
-                title=f"🛰️ Actividad en {system_name}",
-                description="Sin killmails registradas recientemente en este sistema.",
-                color=discord.Color.blue(),
-                url=system_url,
-            )
-            return await interaction.followup.send(embed=embed)
-
-        # La API clásica de zKillboard solo trae killmail_id + zkb (valor, hash);
-        # víctima/atacantes/hora hay que resolverlos aparte vía ESI, en paralelo
-        # para no encadenar 10 requests secuenciales.
-        esi_details = await asyncio.gather(*(
-            fetch_killmail_esi(k["killmail_id"], k["zkb"]["hash"]) for k in kills
-        ))
-
-        total_value = sum(k["zkb"].get("totalValue", 0.0) for k in kills)
-
-        embed = discord.Embed(
-            title=f"🛰️ Actividad reciente en {system_name}",
-            description=f"Últimas {len(kills)} killmails · Valor total destruido: {format_isk(total_value)}",
-            color=discord.Color.gold(),
-            url=system_url,
+        name = resolved["name"]
+        await asyncio.to_thread(add_to_watchlist, interaction.guild.id, system_id, "system", name)
+        await LoggingService.log_action(
+            self.bot, interaction.guild,
+            "zKill · Sistema añadido",
+            f"**{name}** quedó en la lista de seguimiento — se notificará cada kill que ocurra ahí.",
+            discord.Color.green(),
+            actor=interaction.user,
+            fields={"ID sistema": str(system_id)},
         )
-
-        lines = []
-        for kill, esi_data in zip(kills, esi_details):
-            if not esi_data:
-                continue
-
-            victim = esi_data.get("victim", {})
-            attackers_count = len(esi_data.get("attackers", []))
-            value = kill["zkb"].get("totalValue", 0.0)
-            kill_url = f"https://zkillboard.com/kill/{kill['killmail_id']}/"
-
-            ship_name = await get_esi_name(victim.get("ship_type_id"), "type")
-            victim_name = (
-                await get_esi_name(victim.get("character_id"), "character")
-                if victim.get("character_id") else "Estructura/NPC"
-            )
-            kill_time = esi_data.get("killmail_time", "")
-
-            lines.append(
-                f"[{victim_name}]({kill_url}) perdió su **{ship_name}** "
-                f"({attackers_count} atacantes, {format_isk(value)}) — {kill_time}"
-            )
-
-        # Discord limita el value de un field de embed a 1024 caracteres — con
-        # 10 kills, cada uno con link + nombre + nave + timestamp, el texto
-        # unido puede superarlo fácilmente (visto en producción: HTTPException
-        # 400 "Must be 1024 or fewer in length"). Se corta por LÍNEA completa
-        # (nunca a la mitad de una) dejando margen para la nota de "+N más".
-        value_lines = []
-        current_len = 0
-        for line in lines:
-            added_len = len(line) + (1 if value_lines else 0)  # +1 por el "\n" que lo une
-            if current_len + added_len > 900:
-                break
-            value_lines.append(line)
-            current_len += added_len
-
-        field_value = "\n".join(value_lines) if value_lines else "Sin detalles disponibles."
-        remaining = len(lines) - len(value_lines)
-        if remaining > 0:
-            field_value += f"\n… y {remaining} más — ver [zKillboard]({system_url})"
-
-        embed.add_field(name="Últimos eventos", value=field_value, inline=False)
-
-        await interaction.followup.send(embed=embed)
+        await interaction.followup.send(
+            f"Sistema **{name}** ({system_id}) añadido a la lista de seguimiento. "
+            "Vas a recibir un aviso cada vez que haya actividad ahí."
+        )
 
     @zkill_group.command(name="corporacion", description="Añade una corporación a la lista de seguimiento de zKill")
     @app_commands.describe(corp_id="ID numérico de la corporación")
@@ -528,10 +512,12 @@ class Zkill(commands.Cog):
         corps = [f"{i.entity_name} ({i.entity_id})" for i in watchlist if i.entity_type == "corporation"]
         alliances = [f"{i.entity_name} ({i.entity_id})" for i in watchlist if i.entity_type == "alliance"]
         chars = [f"{i.entity_name} ({i.entity_id})" for i in watchlist if i.entity_type == "character"]
+        systems = [f"{i.entity_name} ({i.entity_id})" for i in watchlist if i.entity_type == "system"]
 
         if corps: embed.add_field(name="Corporaciones", value="\n".join(corps), inline=False)
         if alliances: embed.add_field(name="Alianzas", value="\n".join(alliances), inline=False)
         if chars: embed.add_field(name="Personajes", value="\n".join(chars), inline=False)
+        if systems: embed.add_field(name="Sistemas", value="\n".join(systems), inline=False)
 
         await interaction.response.send_message(embed=embed)
 

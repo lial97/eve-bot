@@ -136,10 +136,10 @@ automáticas una vez configurada.
 | `/zkill corporacion <id>` | Añade una corporación a vigilar (admin). |
 | `/zkill alianza <id>` | Añade una alianza a vigilar (admin). |
 | `/zkill add_char <id>` | Añade un personaje a vigilar. |
-| `/zkill list` | Muestra la lista de vigilancia actual. |
+| `/zkill sistema <nombre>` | Añade un sistema solar a vigilar (admin) — ej. un wormhole propio o un hub como Jita/Uedama. Notifica cada kill que ocurra ahí, sin importar quién esté involucrado. |
+| `/zkill list` | Muestra la lista de vigilancia actual (corporaciones, alianzas, personajes y sistemas). |
 | `/zkill remove <id>` | Quita una entidad de la lista. |
-| `/zkill config <valor mínimo> <mostrar kills> <mostrar losses>` | Ajusta filtros de qué se notifica. |
-| `/zkill sistema <sistema>` | Reporte de actividad reciente (kills) en un sistema solar puntual — ej. vigilar un wormhole propio o un hub como Jita/Uedama. No requiere admin, no depende de la watchlist. |
+| `/zkill config <valor mínimo> <mostrar kills> <mostrar losses>` | Ajusta filtros de qué se notifica. Los sistemas vigilados no dependen de estos dos toggles: siempre se avisan (sujeto al valor mínimo). |
 
 ### Fits (EVE Workbench)
 
