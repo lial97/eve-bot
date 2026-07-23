@@ -7,6 +7,93 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-23 (décima) — Incidente en producción: `/fit` entraba en loop infinito contra la API de EVE Workbench
+
+### Motivo
+
+El usuario reinició `lunabot` en Oracle tras el despliegue de la entrada
+anterior (novena) y, mirando `journalctl -u lunabot -f` en vivo, vio que
+segundos después de arrancar, `Fit.refresh_fit_index_loop` lanzaba
+`TimeoutError` una y otra vez: `"Handling exception in internal background
+task Fit.refresh_fit_index_loop. Retrying in 1.54s"`, repitiéndose cada
+~20-40s sin parar.
+
+### Diagnóstico
+
+`discord.ext.tasks` reintenta la tarea **completa** desde el principio ante
+cualquier excepción no atrapada — así que cada reintento volvía a arrancar
+`refresh_fit_index()` desde la página 1 de `/v1/fits/public`, y volvía a
+fallar en el mismo punto. Efecto neto: un loop infinito golpeando la API
+pública de EVE Workbench sin parar, sin ninguna chance de completar el
+índice.
+
+Se reprodujo el problema EN VIVO con `curl` (no solo leyendo el traceback):
+pedir páginas seguidas de `/v1/fits/public` con menos de ~2s de separación
+hace que el servidor deje de responder por completo (0 bytes recibidos, ni
+siquiera un 429) hasta que el cliente cae en timeout — confirmado con
+`curl -v --max-time 8`, que mostró la conexión TLS/HTTP2 abierta pero
+ninguna respuesta en 8 segundos. Con ~2-4s de separación entre requests,
+en cambio, todas respondieron bien (aunque tardando 4-6s cada una — la API
+es lenta de por sí, no solo estaba bloqueando).
+
+La causa de fondo: la página 1 suele responder casi al instante (parece
+cacheada del lado del servidor, coincide con el `Cache-Control: max-age=600`
+que documenta el swagger), así que con la pausa original de 0.25s la
+página 2 salía casi pegada a la 1 — justo el patrón que dispara el bloqueo,
+siempre en el mismo punto de cada reintento.
+
+### Cambios aplicados en `utils/eveworkbench_api.py`
+
+- `_fetch_page` ahora atrapa `asyncio.TimeoutError`/`aiohttp.ClientError` y
+  devuelve `None` en vez de dejar escapar la excepción — esto es lo que
+  tumbaba `discord.ext.tasks` y disparaba su reintento agresivo de la tarea
+  completa. Mismo tratamiento para `fetch_fit_eft` (corre en el callback del
+  `discord.ui.Select`; sin esto, una excepción de red ahí dejaba la
+  interacción de Discord colgada).
+- Nueva `_fetch_page_with_retry`: reintenta una página con backoff (2s/5s/10s)
+  antes de darla por perdida.
+- `refresh_fit_index`: pausa mínima explícita subida de 0.25s a 1.5s entre
+  páginas. Tolerancia por capas: si falla la página 1 tras reintentos,
+  aborta y conserva el índice viejo (sin ella no se sabe cuántas páginas
+  hay en total); si fallan páginas sueltas más adelante tras reintentos,
+  las salta y sigue (se pierden esos ~100 fits puntuales, el resto del
+  índice sigue sirviendo); si fallan `MAX_CONSECUTIVE_PAGE_FAILURES` (5)
+  seguidas, aborta el crawl completo y conserva el índice viejo — a esa
+  altura algo sistémico está mal y seguir insistiendo no suma nada.
+- Nuevo `MAX_PAGES` (1000) como freno de seguridad ante un crecimiento
+  inesperado del catálogo.
+- Estimado de tiempo de refresh corregido: no son "1-2 minutos" como decía
+  la entrada anterior, sino ~30-40 minutos reales (cada página tarda 4-6s
+  en responder más la pausa de 1.5s, sobre ~380 páginas). Se actualizó el
+  mensaje de `/fit` que avisa que el índice todavía se está construyendo
+  (`cogs/eve_online/fit.py`).
+
+### Verificación
+
+- `python3 -m py_compile` sobre ambos archivos: sin errores.
+- Repro manual con `curl` del comportamiento de bloqueo (arriba) antes de
+  escribir el fix, para confirmar la causa real y no adivinar.
+- Pendiente: no se pudo probar el fix en vivo contra producción todavía.
+
+### Estado — bloqueado en el push
+
+Este entorno de trabajo (`lila97@...`) **no tiene credenciales de git
+configuradas**: tanto `git fetch` como `git push --dry-run` contra
+`github.com/lial97/eve-bot` fallan con `"could not read Username for
+'https://github.com'"`. El commit anterior (`3cd45e9`, entrada novena) sí
+llegó a `origin/server-oracle` — pero por otra vía (el usuario debe tener
+push configurado en otro entorno), no desde acá.
+
+El fix de esta entrada quedó commiteado localmente (`89e0d0e`) pero **no
+subido a GitHub**. Falta: subirlo desde donde se subió el commit anterior,
+y luego en Oracle `git pull && sudo systemctl restart lunabot`, igual que
+la vez pasada. Mientras tanto el bot en producción sigue con el código
+viejo — el loop de reintentos no es una crisis de recursos (falla rápido,
+no se queda colgado consumiendo nada), pero sigue golpeando la API de EVE
+Workbench cada ~20-40s hasta que se aplique el fix.
+
+---
+
 ## 2026-07-23 (novena) — `/fit` deja de usar IA, pasa a buscar fits reales en EVE Workbench
 
 ### Motivo
