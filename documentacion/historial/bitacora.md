@@ -3654,5 +3654,41 @@ Uso normal:
 
 ---
 
-*Última actualización: 21 de julio de 2026 — `format_isk` abrevia M/B en precios y kills + fix `rapidfuzz` en `pyproject.toml`.*
+## 2026-07-23 — `/broadcast` y `/welcome set_message`: saltos de línea
+
+### Motivo
+
+Ambos comandos recibían el mensaje como parámetro `str` normal de slash
+command. En el cliente de Discord, el cuadro de texto de un parámetro de
+slash command es de una sola línea (Enter no inserta salto de línea, y si el
+usuario pegaba texto con saltos, en la práctica se perdían o el resultado
+salía como un bloque de texto corrido). Un `discord.ui.TextInput` con
+`style=discord.TextStyle.paragraph` dentro de un Modal sí admite Enter para
+saltos de línea reales.
+
+### Cambio
+
+| Archivo | Antes | Ahora |
+|---------|-------|-------|
+| `cogs/welcome.py` | `/welcome set_message <mensaje>` (parámetro directo) | `/welcome set_message` abre `WelcomeMessageModal` (TextInput paragraph, prellenado con el mensaje actual) |
+| `cogs/owner.py` | `/broadcast <mensaje>` (parámetro directo) | `/broadcast` abre `BroadcastMessageModal` (TextInput paragraph); al enviar el modal se muestra la misma confirmación de siempre (`ConfirmBroadcastView`) |
+
+Ningún dato en `database.py` cambió — el mensaje se sigue guardando y
+enviando igual, solo cambió cómo se captura la entrada del usuario.
+
+### Verificación
+
+`python3 -m py_compile` sobre ambos cogs + `pytest tests/` (6 passed) — no
+hay tests específicos de estos dos comandos (requieren simular una
+interacción de Discord), así que quedó sin cobertura automatizada.
+
+### Pendiente
+
+- `documentacion/usuario/manual-de-usuario.md` y `Fronend/index.html`
+  actualizados en el mismo commit para reflejar que `/welcome set_message`
+  ya no lleva el argumento `<mensaje>` inline.
+
+---
+
+*Última actualización: 23 de julio de 2026 — `/broadcast` y `/welcome set_message` pasan a un Modal para permitir saltos de línea.*
 

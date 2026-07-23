@@ -22,6 +22,37 @@ DEFAULT_WELCOME_MESSAGE = (
 )
 
 
+class WelcomeMessageModal(discord.ui.Modal, title="Mensaje de bienvenida"):
+    """Modal con TextInput 'paragraph' — a diferencia de un parámetro de slash
+    command normal (una sola línea en el cliente de Discord), este campo sí
+    admite saltos de línea con Enter."""
+
+    def __init__(self, cog: "Welcome", current_message: str):
+        super().__init__()
+        self.cog = cog
+        self.mensaje = discord.ui.TextInput(
+            label="Mensaje de bienvenida",
+            style=discord.TextStyle.paragraph,
+            placeholder="Usa {user}, {server}, etc. Puedes escribir varias líneas.",
+            default=current_message,
+            max_length=2000,
+            required=True,
+        )
+        self.add_item(self.mensaje)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        texto = str(self.mensaje.value)
+        await asyncio.to_thread(update_guild_config, interaction.guild.id, welcome_message=texto)
+        await LoggingService.log_action(
+            self.cog.bot, interaction.guild,
+            "Bienvenida · Mensaje actualizado",
+            "Se guardó un nuevo mensaje de bienvenida personalizado.",
+            discord.Color.blue(),
+            actor=interaction.user,
+        )
+        await interaction.response.send_message("✅ Mensaje de bienvenida actualizado.", ephemeral=True)
+
+
 class Welcome(commands.Cog):
     """
     Cog de bienvenida — permite personalizar el mensaje de bienvenida por servidor.
@@ -102,19 +133,12 @@ class Welcome(commands.Cog):
     # Grupo de comandos /welcome
     welcome_group = app_commands.Group(name="welcome", description="Configuración del sistema de bienvenida")
 
-    @welcome_group.command(name="set_message", description="Establece el mensaje de bienvenida personalizado")
-    @app_commands.describe(mensaje="El mensaje de bienvenida (usa {user}, {server}, etc.)")
+    @welcome_group.command(name="set_message", description="Abre un formulario para escribir el mensaje de bienvenida (admite varias líneas)")
     @app_commands.default_permissions(administrator=True)
-    async def set_message(self, interaction: discord.Interaction, mensaje: str):
-        await asyncio.to_thread(update_guild_config, interaction.guild.id, welcome_message=mensaje)
-        await LoggingService.log_action(
-            self.bot, interaction.guild,
-            "Bienvenida · Mensaje actualizado",
-            "Se guardó un nuevo mensaje de bienvenida personalizado.",
-            discord.Color.blue(),
-            actor=interaction.user,
-        )
-        await interaction.response.send_message("✅ Mensaje de bienvenida actualizado.", ephemeral=True)
+    async def set_message(self, interaction: discord.Interaction):
+        config = await asyncio.to_thread(get_or_create_guild_config, interaction.guild.id)
+        current_message = config.welcome_message or DEFAULT_WELCOME_MESSAGE
+        await interaction.response.send_modal(WelcomeMessageModal(self, current_message))
 
     @welcome_group.command(name="set_channel", description="Configura el canal donde se enviará el mensaje de bienvenida")
     @app_commands.describe(canal="El canal de texto de destino")

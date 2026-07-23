@@ -44,7 +44,7 @@ automáticamente. No hay `/welcome enable` ni `/welcome disable`.
 | Comando | Qué hace |
 |---|---|
 | `/welcome set_channel <canal>` | Define el canal (con canal + módulo activo = bienvenidas activas). |
-| `/welcome set_message <mensaje>` | Personaliza el texto del mensaje. |
+| `/welcome set_message` | Abre un formulario para escribir el mensaje (admite varias líneas con Enter — a diferencia de un parámetro normal de slash command). |
 | `/welcome preview` | Muestra cómo se vería el mensaje sin publicarlo de verdad. |
 | `/welcome status` | Muestra la configuración actual. |
 | `/welcome reset` | Limpia canal y mensaje (deja de enviar hasta volver a configurar canal). |
@@ -94,6 +94,12 @@ No hay `/prestige enable` ni `/prestige disable`.
 | `/prestigiodown <miembro> [razón]` | Penaliza a un usuario (admin). |
 | `/prestigioreset <miembro>` | Reinicia el prestigio de alguien a 0 (admin). |
 | `/prestige status` | Confirma que el módulo está activo en este servidor (admin). |
+
+**Baneo automático:** si los puntos de un miembro llegan a **-10 o menos**
+(por acumulación de `/prestigiodown`), el bot lo banea automáticamente del
+servidor. `/prestigiodown` aplica una penalización aleatoria entre -0.1 y
+-3.0 puntos por uso — ten esto en cuenta antes de penalizar repetidamente a
+la misma persona.
 
 ## 7. Utilidades
 

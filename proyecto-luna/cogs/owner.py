@@ -66,6 +66,31 @@ class ConfirmBroadcastView(discord.ui.View):
         )
 
 
+class BroadcastMessageModal(discord.ui.Modal, title="Redactar broadcast"):
+    """Modal con TextInput 'paragraph' — a diferencia del parámetro de slash
+    command anterior (una sola línea en el cliente de Discord), este campo sí
+    admite saltos de línea con Enter."""
+
+    def __init__(self, cog: "Owner"):
+        super().__init__()
+        self.cog = cog
+        self.mensaje = discord.ui.TextInput(
+            label="Mensaje del anuncio",
+            style=discord.TextStyle.paragraph,
+            placeholder="Se enviará al canal de anuncios de cada servidor. Puedes escribir varias líneas.",
+            max_length=2000,
+            required=True,
+        )
+        self.add_item(self.mensaje)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        mensaje = str(self.mensaje.value).strip()
+        if not mensaje:
+            await interaction.response.send_message("El mensaje no puede estar vacío.", ephemeral=True)
+            return
+        await self.cog.show_broadcast_confirmation(interaction, mensaje)
+
+
 class Owner(commands.Cog):
     """Herramientas privadas del dueño (no es un módulo público)."""
 
@@ -76,22 +101,16 @@ class Owner(commands.Cog):
         name="broadcast",
         description="[Dueño] Anuncio a todos los servidores (canal de anuncios)",
     )
-    @app_commands.describe(
-        mensaje="Texto del anuncio que se enviará a cada canal de anuncios configurado",
-    )
     @app_commands.check(is_bot_owner)
-    async def broadcast(self, interaction: discord.Interaction, mensaje: str):
+    async def broadcast(self, interaction: discord.Interaction):
         """
-        Solo visible en OWNER_GUILD_ID. Envía `mensaje` al announcements_channel
+        Solo visible en OWNER_GUILD_ID. Abre un formulario para redactar el
+        mensaje (admite varias líneas) y luego lo envía al announcements_channel
         de cada guild donde esté configurado (/config channel → announcements).
         """
-        if not mensaje.strip():
-            await interaction.response.send_message(
-                "El mensaje no puede estar vacío.",
-                ephemeral=True,
-            )
-            return
+        await interaction.response.send_modal(BroadcastMessageModal(self))
 
+    async def show_broadcast_confirmation(self, interaction: discord.Interaction, mensaje: str) -> None:
         guild_count = len(self.bot.guilds)
         embed = discord.Embed(
             title="Confirmar broadcast",
@@ -105,7 +124,7 @@ class Owner(commands.Cog):
         preview = mensaje if len(mensaje) <= 1000 else mensaje[:997] + "..."
         embed.add_field(name="Mensaje", value=preview, inline=False)
 
-        view = ConfirmBroadcastView(self, interaction.user.id, mensaje.strip())
+        view = ConfirmBroadcastView(self, interaction.user.id, mensaje)
         await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
     async def run_broadcast(self, interaction: discord.Interaction, mensaje: str) -> None:
