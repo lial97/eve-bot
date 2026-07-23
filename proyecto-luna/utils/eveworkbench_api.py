@@ -35,12 +35,26 @@ un resolver nuevo.
 import asyncio
 import logging
 
+import aiohttp
+
 from utils.eve_api import get_shared_session, DEFAULT_HEADERS
 
 logger = logging.getLogger(__name__)
 
 EWB_API_BASE = "https://api.eveworkbench.com"
 EWB_FIT_PAGE_URL = "https://eveworkbench.com/fitting"  # + /{id o slug}, para el link visible al usuario
+
+# Cota dura de páginas a recorrer en un refresh, aunque NumberOfPages diga más.
+# Es un freno de seguridad ante un crecimiento inesperado del catálogo o una
+# respuesta corrupta — no debería activarse en condiciones normales (~380
+# páginas hoy).
+MAX_PAGES = 1000
+
+# Si esta cantidad de páginas SEGUIDAS falla incluso después de reintentar
+# cada una, se aborta el crawl entero (algo sistémico está mal — ej. la API
+# nos está bloqueando más agresivo de lo habitual — y seguir insistiendo
+# página por página solo demora sin ganar nada).
+MAX_CONSECUTIVE_PAGE_FAILURES = 5
 
 # Índice en memoria: {ship_id: [ {id, name, slug, character_name, date_added, total_dps}, ... ]}
 # Se preserva el orden de más reciente a más antiguo, igual que los entrega la API.
@@ -54,42 +68,95 @@ def fit_index_size() -> int:
 
 
 async def _fetch_page(session, page: int) -> dict | None:
+    """
+    Un único intento de traer una página. Devuelve None ante CUALQUIER falla
+    (status != 200 o error de red/timeout) — nunca deja escapar una excepción.
+
+    Esto importa especialmente para asyncio.TimeoutError/aiohttp.ClientError:
+    probado en vivo contra la API real, pedir páginas seguidas con menos de
+    ~2s de separación hace que el servidor directamente NO responda (0 bytes,
+    ni siquiera un 429) hasta que el cliente cae en timeout. Sin este
+    try/except, esa excepción se propagaba fuera de refresh_fit_index() y
+    tumbaba la tarea completa de discord.ext.tasks, que la reintentaba desde
+    la página 1 cada ~20-40s indefinidamente — visto en producción: un loop
+    de reintentos infinito golpeando la API de EVE Workbench sin parar.
+    """
     url = f"{EWB_API_BASE}/v1/fits/public"
-    async with session.get(url, params={"page": page}, headers=DEFAULT_HEADERS, timeout=20) as response:
-        if response.status != 200:
-            body = await response.text()
-            logger.warning(
-                "EVE Workbench /fits/public falló: page=%s status=%s body=%s",
-                page, response.status, body[:200],
-            )
-            return None
-        return await response.json()
+    try:
+        async with session.get(url, params={"page": page}, headers=DEFAULT_HEADERS, timeout=20) as response:
+            if response.status != 200:
+                body = await response.text()
+                logger.warning(
+                    "EVE Workbench /fits/public falló: page=%s status=%s body=%s",
+                    page, response.status, body[:200],
+                )
+                return None
+            return await response.json()
+    except (asyncio.TimeoutError, aiohttp.ClientError) as e:
+        logger.warning(
+            "EVE Workbench /fits/public: %s en page=%s (%s)",
+            type(e).__name__, page, e,
+        )
+        return None
+
+
+async def _fetch_page_with_retry(session, page: int, attempts: int = 3) -> dict | None:
+    """
+    Reintenta una página con backoff antes de darla por perdida. La API
+    real necesita margen entre requests (ver docstring de _fetch_page) —
+    2s/5s/10s da ese margen incluso si el request anterior fue rápido
+    (ej. la página 1, que suele responder casi al instante — probablemente
+    cacheada del lado del servidor — y hace que la 2 se pida casi sin pausa
+    si no se espera un mínimo explícito acá).
+    """
+    backoffs = [2, 5, 10]
+    for attempt in range(attempts):
+        data = await _fetch_page(session, page)
+        if data is not None:
+            return data
+        if attempt < attempts - 1:
+            await asyncio.sleep(backoffs[min(attempt, len(backoffs) - 1)])
+    return None
 
 
 async def refresh_fit_index() -> int:
     """
     Reconstruye el índice completo paginando /v1/fits/public de punta a punta.
-    Con ~380 páginas y una pausa de 0.25s entre cada una, tarda 1-2 minutos —
-    se llama 1 vez al día desde cogs/eve_online/fit.py, nunca en el camino
-    caliente de un comando.
+    Con ~380 páginas, cada una tardando en la práctica 4-6s en responder más
+    ~1.5s de pausa propia, el crawl completo tarda del orden de 30-40 minutos
+    — se llama 1 vez al día desde cogs/eve_online/fit.py, nunca en el camino
+    caliente de un comando, y corre en background sin bloquear nada más
+    (todo es await, no hay trabajo síncrono largo).
 
-    Si falla a mitad de camino, se aborta y se CONSERVA el índice anterior
-    completo en vez de reemplazarlo por uno parcial (mismo criterio que
-    refresh_market_item_index en eve_api.py): un índice viejo pero completo
-    es más útil para /fit que uno nuevo pero con solo la mitad de las naves.
+    Tolerancia a fallos, de más a menos grave:
+      - Si falla la página 1 (incluso con reintentos): se aborta y se
+        CONSERVA el índice anterior. Sin la página 1 no sabemos ni cuántas
+        páginas hay en total.
+      - Si fallan páginas SUELTAS más adelante (incluso con reintentos): se
+        las salta y se sigue — se pierden esos ~100 fits puntuales, pero el
+        resto del índice sigue siendo útil. Se decidió así tras ver en
+        producción que exigir un crawl 100% perfecto de ~380 requests
+        seguidos contra esta API en particular casi nunca se cumple.
+      - Si fallan MAX_CONSECUTIVE_PAGE_FAILURES páginas SEGUIDAS (incluso
+        con reintentos): se aborta el crawl completo y se CONSERVA el
+        índice anterior — a esa altura algo sistémico está mal (ej. estamos
+        bloqueados más agresivo que de costumbre) y seguir insistiendo
+        página por página no vale la pena.
     """
     global _fit_index, _fit_index_total
 
     session = await get_shared_session()
 
-    first_page = await _fetch_page(session, 1)
+    first_page = await _fetch_page_with_retry(session, 1)
     if not first_page:
-        logger.warning("No se pudo refrescar el índice de fits (falló la página 1 de /v1/fits/public).")
+        logger.warning("No se pudo refrescar el índice de fits (falló la página 1 de /v1/fits/public tras reintentos).")
         return 0
 
-    total_pages = first_page.get("NumberOfPages", 1)
+    total_pages = min(first_page.get("NumberOfPages", 1), MAX_PAGES)
     new_index: dict[int, list[dict]] = {}
     seen_ids: set[str] = set()
+    skipped_pages = 0
+    consecutive_failures = 0
 
     def add_entries(entries: list[dict]) -> None:
         for entry in entries:
@@ -110,25 +177,45 @@ async def refresh_fit_index() -> int:
     add_entries(first_page.get("Fits") or [])
 
     for page in range(2, total_pages + 1):
-        data = await _fetch_page(session, page)
+        # Margen mínimo explícito antes de cada request: la página anterior
+        # puede haber respondido casi al instante (ej. si vino de una caché
+        # del lado del servidor) y sin este piso, la siguiente saldría casi
+        # pegada — justo el patrón que hace que la API deje de responder.
+        await asyncio.sleep(1.5)
+
+        data = await _fetch_page_with_retry(session, page)
         if data is None:
+            skipped_pages += 1
+            consecutive_failures += 1
             logger.warning(
-                "Índice de fits: falló la página %s/%s — se aborta el refresh y se conserva el índice anterior.",
-                page, total_pages,
+                "Índice de fits: se salta la página %s/%s tras agotar reintentos (%s fallos seguidos).",
+                page, total_pages, consecutive_failures,
             )
-            return 0
+            if consecutive_failures >= MAX_CONSECUTIVE_PAGE_FAILURES:
+                logger.error(
+                    "Índice de fits: %s páginas seguidas fallaron — se aborta el refresh "
+                    "y se conserva el índice anterior (la API parece estar bloqueándonos).",
+                    consecutive_failures,
+                )
+                return 0
+            continue
+
+        consecutive_failures = 0
         add_entries(data.get("Fits") or [])
-        # La API cachea esta lista 600s de su lado; no hace falta pedirla más
-        # rápido que eso, y una pausa entre páginas es más respetuoso con un
-        # crawl de ~380 requests seguidos.
-        await asyncio.sleep(0.25)
 
     _fit_index = new_index
     _fit_index_total = len(seen_ids)
-    logger.info(
-        "Índice de fits de EVE Workbench actualizado: %d fits en %d naves distintas.",
-        _fit_index_total, len(new_index),
-    )
+    if skipped_pages:
+        logger.warning(
+            "Índice de fits de EVE Workbench actualizado con %d página(s) salteada(s): "
+            "%d fits en %d naves distintas.",
+            skipped_pages, _fit_index_total, len(new_index),
+        )
+    else:
+        logger.info(
+            "Índice de fits de EVE Workbench actualizado: %d fits en %d naves distintas.",
+            _fit_index_total, len(new_index),
+        )
     return _fit_index_total
 
 
@@ -142,13 +229,23 @@ def find_fits_for_ship(ship_id: int, limit: int = 25) -> list[dict]:
 
 
 async def fetch_fit_eft(fit_id: str) -> str | None:
-    """Trae el EFT (texto plano) de un fit publicado, por su UUID."""
+    """
+    Trae el EFT (texto plano) de un fit publicado, por su UUID. Al igual que
+    _fetch_page, nunca deja escapar una excepción de red/timeout — esto corre
+    en el callback del discord.ui.Select (FitSelect en cogs/eve_online/fit.py),
+    y una excepción sin capturar ahí deja la interacción de Discord colgada
+    en vez de mostrar el mensaje de error controlado que ya maneja el cog.
+    """
     session = await get_shared_session()
     url = f"{EWB_API_BASE}/v1/fits/{fit_id}/eft"
-    async with session.get(url, headers=DEFAULT_HEADERS, timeout=20) as response:
-        if response.status != 200:
-            return None
-        data = await response.json()
-        if data.get("Error"):
-            return None
-        return data.get("Eft")
+    try:
+        async with session.get(url, headers=DEFAULT_HEADERS, timeout=20) as response:
+            if response.status != 200:
+                return None
+            data = await response.json()
+            if data.get("Error"):
+                return None
+            return data.get("Eft")
+    except (asyncio.TimeoutError, aiohttp.ClientError) as e:
+        logger.warning("EVE Workbench /fits/%s/eft: %s (%s)", fit_id, type(e).__name__, e)
+        return None

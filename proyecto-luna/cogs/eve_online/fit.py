@@ -104,8 +104,8 @@ class Fit(commands.Cog):
 
         if fit_index_size() == 0:
             await interaction.followup.send(
-                "⏳ El índice de fits todavía se está construyendo (tarda 1-2 minutos al arrancar el bot). "
-                "Intenta de nuevo en un momento."
+                "⏳ El índice de fits todavía se está construyendo (puede tardar unos 30-40 minutos "
+                "al arrancar el bot — la API de EVE Workbench es lenta para paginar). Intenta de nuevo más tarde."
             )
             return
 
