@@ -124,27 +124,32 @@ async def refresh_fit_index() -> int:
     Reconstruye el índice completo paginando /v1/fits/public de punta a punta.
     Con ~380 páginas, cada una tardando en la práctica 4-6s en responder más
     ~1.5s de pausa propia, el crawl completo tarda del orden de 30-40 minutos
-    — se llama 1 vez al día desde cogs/eve_online/fit.py, nunca en el camino
-    caliente de un comando, y corre en background sin bloquear nada más
-    (todo es await, no hay trabajo síncrono largo).
+    en el mejor caso (más si hay páginas que necesitan reintentos) — se llama
+    1 vez al día desde cogs/eve_online/fit.py, nunca en el camino caliente de
+    un comando, y corre en background sin bloquear nada más (todo es await,
+    no hay trabajo síncrono largo).
 
     Tolerancia a fallos, de más a menos grave:
       - Si falla la página 1 (incluso con reintentos): se aborta y se
-        CONSERVA el índice anterior. Sin la página 1 no sabemos ni cuántas
-        páginas hay en total.
+        CONSERVA el índice anterior tal cual. Sin la página 1 no sabemos ni
+        cuántas páginas hay en total, así que no hay nada que salvar.
       - Si fallan páginas SUELTAS más adelante (incluso con reintentos): se
         las salta y se sigue — se pierden esos ~100 fits puntuales, pero el
         resto del índice sigue siendo útil. Se decidió así tras ver en
         producción que exigir un crawl 100% perfecto de ~380 requests
         seguidos contra esta API en particular casi nunca se cumple.
       - Si fallan MAX_CONSECUTIVE_PAGE_FAILURES páginas SEGUIDAS (incluso
-        con reintentos): se aborta el crawl completo y se CONSERVA el
-        índice anterior — a esa altura algo sistémico está mal (ej. estamos
-        bloqueados más agresivo que de costumbre) y seguir insistiendo
-        página por página no vale la pena.
+        con reintentos): se aborta el resto del crawl — a esa altura algo
+        sistémico está mal (ej. estamos bloqueados más agresivo que de
+        costumbre) y seguir insistiendo página por página no vale la pena.
+        PERO se guarda como índice lo que ya se logró reunir hasta ese punto
+        (si es que se reunió algo) en vez de descartarlo: visto en
+        producción que este corte se activa bastante antes de llegar a la
+        página 378 (ej. en la página 54), y tirar a la basura las ~50
+        páginas que sí funcionaron habría dejado /fit sin ningún resultado
+        para siempre en vez de con una cobertura parcial (los fits más
+        recientes, que son los más relevantes de todas formas).
     """
-    global _fit_index, _fit_index_total
-
     session = await get_shared_session()
 
     first_page = await _fetch_page_with_retry(session, 1)
@@ -174,6 +179,16 @@ async def refresh_fit_index() -> int:
                 "total_dps": entry.get("TotalDps") or 0.0,
             })
 
+    def commit_index(note: str) -> int:
+        global _fit_index, _fit_index_total
+        _fit_index = new_index
+        _fit_index_total = len(seen_ids)
+        logger.warning(
+            "Índice de fits de EVE Workbench actualizado (%s): %d fits en %d naves distintas.",
+            note, _fit_index_total, len(new_index),
+        )
+        return _fit_index_total
+
     add_entries(first_page.get("Fits") or [])
 
     for page in range(2, total_pages + 1):
@@ -193,30 +208,21 @@ async def refresh_fit_index() -> int:
             )
             if consecutive_failures >= MAX_CONSECUTIVE_PAGE_FAILURES:
                 logger.error(
-                    "Índice de fits: %s páginas seguidas fallaron — se aborta el refresh "
-                    "y se conserva el índice anterior (la API parece estar bloqueándonos).",
-                    consecutive_failures,
+                    "Índice de fits: %s páginas seguidas fallaron en la página %s/%s — se corta acá "
+                    "(la API parece estar bloqueándonos más de lo normal).",
+                    consecutive_failures, page, total_pages,
                 )
+                if seen_ids:
+                    return commit_index(f"parcial, cortado en la página {page}/{total_pages}")
+                logger.warning("No se reunió ningún fit antes del corte — se conserva el índice anterior.")
                 return 0
             continue
 
         consecutive_failures = 0
         add_entries(data.get("Fits") or [])
 
-    _fit_index = new_index
-    _fit_index_total = len(seen_ids)
-    if skipped_pages:
-        logger.warning(
-            "Índice de fits de EVE Workbench actualizado con %d página(s) salteada(s): "
-            "%d fits en %d naves distintas.",
-            skipped_pages, _fit_index_total, len(new_index),
-        )
-    else:
-        logger.info(
-            "Índice de fits de EVE Workbench actualizado: %d fits en %d naves distintas.",
-            _fit_index_total, len(new_index),
-        )
-    return _fit_index_total
+    note = f"{skipped_pages} página(s) salteada(s)" if skipped_pages else "completo"
+    return commit_index(note)
 
 
 def find_fits_for_ship(ship_id: int, limit: int = 25) -> list[dict]:
