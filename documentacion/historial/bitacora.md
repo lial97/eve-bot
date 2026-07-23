@@ -92,6 +92,69 @@ viejo — el loop de reintentos no es una crisis de recursos (falla rápido,
 no se queda colgado consumiendo nada), pero sigue golpeando la API de EVE
 Workbench cada ~20-40s hasta que se aplique el fix.
 
+### Actualización — el usuario apagó el bot, push/pull queda de su lado
+
+El usuario confirmó que se encarga de subir el commit y reiniciar el bot
+él mismo (tiene credenciales de git en otro entorno); mientras tanto apagó
+`lunabot` para no seguir golpeando la API de EVE Workbench. Quedan
+commiteados localmente `89e0d0e` (el fix) y `b860c0b` (esta bitácora),
+2 commits por delante de `origin/server-oracle`.
+
+---
+
+## 2026-07-23 (undécima) — El fix anterior funcionó, pero descartaba el trabajo parcial al abortar
+
+### Motivo
+
+El usuario subió el fix de la entrada anterior y reinició `lunabot` en
+Oracle. Los logs (`journalctl -u lunabot -f`) confirmaron que el problema
+central quedó resuelto: **ya no hay loop infinito**. El refresh corrió,
+fue saltando páginas sueltas que fallaban (8, 50, 51, 52, 53, 54) y, al
+acumular `MAX_CONSECUTIVE_PAGE_FAILURES` (5) fallos seguidos en la página
+54/378, se detuvo de forma controlada y logueó un error claro — exactamente
+el comportamiento diseñado.
+
+Pero se detectó un problema nuevo al revisar el código tras ver el log
+completo: `refresh_fit_index()` en ese camino de aborto hacía `return 0`
+**sin guardar nada** — descartando las ~50 páginas (varios miles de fits)
+que sí se habían conseguido antes del corte en la página 54. Efecto
+práctico: `/fit` se iba a quedar respondiendo "el índice todavía se está
+construyendo" para siempre, en cada uno de los refreshes diarios, mientras
+la API de EVE Workbench siga teniendo esa "zona mala" alrededor de la
+página 50-54 (posiblemente un throttle más agresivo contra esta IP,
+herencia del abuso involuntario del bug de la entrada anterior — no hay
+forma de confirmarlo desde acá, pero es la hipótesis más simple).
+
+### Cambio aplicado en `utils/eveworkbench_api.py`
+
+Se extrajo `commit_index(note)` (closure interna de `refresh_fit_index`,
+opera sobre los `new_index`/`seen_ids` ya acumulados en esa llamada) y se
+la invoca tanto al completar el crawl entero como al abortar por el
+circuit breaker — en este último caso, **solo si `seen_ids` no está
+vacío**: si no se juntó nada todavía, no hay nada que guardar y ahí sí
+tiene sentido conservar intacto el índice anterior. La cobertura queda
+parcial (los fits más recientes, hasta donde llegó el crawl antes del
+corte) en vez de completa, pero es sensiblemente mejor que cero resultados
+para siempre.
+
+### Verificación
+
+- Simulación local sin red: se reemplazó `_fetch_page_with_retry` por una
+  función falsa que hace éxito en páginas 1-5 y falla siempre de ahí en
+  adelante (mismo patrón que se vio en producción), con
+  `MAX_CONSECUTIVE_PAGE_FAILURES = 3` para forzar el corte rápido. Resultado:
+  el crawl corta en la página 8/20 y **guarda 15 fits en 5 naves** (los de
+  las páginas 1-5) en vez de 0 — confirma que la lógica de guardado parcial
+  funciona.
+- `python3 -m py_compile` + `ast.parse`: sin errores.
+- Pendiente: no se probó todavía contra la API real en producción.
+
+### Estado
+
+Commit `3638444`, encima de `b860c0b`/`89e0d0e`/`3cd45e9`. El usuario se
+encarga de subirlo y reiniciar el bot él mismo, igual que con el fix
+anterior.
+
 ---
 
 ## 2026-07-23 (novena) — `/fit` deja de usar IA, pasa a buscar fits reales en EVE Workbench
