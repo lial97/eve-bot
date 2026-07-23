@@ -102,6 +102,45 @@ commiteados localmente `89e0d0e` (el fix) y `b860c0b` (esta bitácora),
 
 ---
 
+## 2026-07-23 (duodécima) — `/zkill sistema` reventaba con embeds de más de 8 kills
+
+### Motivo
+
+El usuario probó `/zkill sistema` y Discord devolvió un error. Log real:
+
+```
+discord.errors.HTTPException: 400 Bad Request (error code: 50035): Invalid Form Body
+In embeds.0.fields.0.value: Must be 1024 or fewer in length.
+```
+
+Causa: el campo "Últimos eventos" del embed se armaba uniendo una línea por
+cada killmail (link + nombre de víctima + nave + atacantes + valor + hora).
+Con varios kills (el caso real: 8), el texto unido supera el límite de
+Discord de 1024 caracteres por `value` de un field — no había ningún
+control de longitud.
+
+### Cambio aplicado en `cogs/eve_online/zkill.py`
+
+En `zkill_system_report`, antes de armar el field se acumulan líneas hasta
+un margen de 900 caracteres, cortando siempre por línea COMPLETA (nunca a
+la mitad de una). Si sobran líneas sin entrar, se agrega una nota final
+("… y N más — ver zKillboard") con link directo al sistema en
+zkillboard.com, en vez de fallar el envío completo del embed.
+
+### Verificación
+
+- `python3 -m py_compile`: sin errores.
+- Pendiente: no se probó todavía en producción contra un sistema con
+  actividad real.
+
+### Estado
+
+Corregido y commiteado junto con esta entrada. El usuario se encarga del
+push/pull/restart en Oracle, igual que con los fixes anteriores de esta
+sesión.
+
+---
+
 ## 2026-07-23 (undécima) — El fix anterior funcionó, pero descartaba el trabajo parcial al abortar
 
 ### Motivo

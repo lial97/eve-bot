@@ -421,11 +421,26 @@ class Zkill(commands.Cog):
                 f"({attackers_count} atacantes, {format_isk(value)}) — {kill_time}"
             )
 
-        embed.add_field(
-            name="Últimos eventos",
-            value="\n".join(lines) if lines else "Sin detalles disponibles.",
-            inline=False,
-        )
+        # Discord limita el value de un field de embed a 1024 caracteres — con
+        # 10 kills, cada uno con link + nombre + nave + timestamp, el texto
+        # unido puede superarlo fácilmente (visto en producción: HTTPException
+        # 400 "Must be 1024 or fewer in length"). Se corta por LÍNEA completa
+        # (nunca a la mitad de una) dejando margen para la nota de "+N más".
+        value_lines = []
+        current_len = 0
+        for line in lines:
+            added_len = len(line) + (1 if value_lines else 0)  # +1 por el "\n" que lo une
+            if current_len + added_len > 900:
+                break
+            value_lines.append(line)
+            current_len += added_len
+
+        field_value = "\n".join(value_lines) if value_lines else "Sin detalles disponibles."
+        remaining = len(lines) - len(value_lines)
+        if remaining > 0:
+            field_value += f"\n… y {remaining} más — ver [zKillboard]({system_url})"
+
+        embed.add_field(name="Últimos eventos", value=field_value, inline=False)
 
         await interaction.followup.send(embed=embed)
 
