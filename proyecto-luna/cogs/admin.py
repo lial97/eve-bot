@@ -31,7 +31,7 @@ MODULE_DESCRIPTIONS = {
     "prestige": "Sistema de puntos de prestigio y ranking",
     "timestamps": "Generador de timestamps con formato de Discord",
     "music": "Reproducción de música de YouTube en canales de voz",
-    "eve_online": "zKill, precios de mercado, noticias y fit advisor de EVE Online",
+    "eve_online": "zKill, precios de mercado, noticias y búsqueda de fits (EVE Workbench)",
     "autorole": "Asignación automática de un rol a nuevos miembros",
     "lunagg": "Perfiles de LoL / TFT / PUBG estilo OP.GG (/lol, /tft, /pubg)",
 }
@@ -393,7 +393,7 @@ class Admin(commands.Cog):
         "Zkill": "🛸 EVE Online — zKill",
         "Prices": "🛸 EVE Online — Precios",
         "EventsEve": "🛸 EVE Online — Noticias",
-        "FitAdvisor": "🛸 EVE Online — Fit Advisor",
+        "Fit": "🛸 EVE Online — Fits (EVE Workbench)",
         "AutoRole": "🎭 Auto-rol",
         "LunaGG": "🎮 LunaGG (LoL/TFT/PUBG)",
     }

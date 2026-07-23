@@ -14,7 +14,10 @@ from database import (
 )
 from utils.checks import check_module_enabled
 from services.logging_service import LoggingService
-from utils.eve_api import ZKILL_R2Z2_BASE, get_esi_name, DEFAULT_HEADERS
+from utils.eve_api import (
+    ZKILL_R2Z2_BASE, get_esi_name, DEFAULT_HEADERS,
+    resolve_system_id, fetch_system_kills, fetch_killmail_esi,
+)
 from utils.helpers import format_isk
 
 logger = logging.getLogger(__name__)
@@ -340,6 +343,91 @@ class Zkill(commands.Cog):
                    f"Mostrar kills: {'Sí' if config.zkill_show_kills else 'No'}\n"
                    f"Mostrar pérdidas: {'Sí' if config.zkill_show_losses else 'No'}")
             await interaction.response.send_message(msg, ephemeral=True)
+
+    @zkill_group.command(name="sistema", description="Reporte de actividad reciente (kills) en un sistema solar")
+    @app_commands.describe(sistema="Nombre exacto del sistema (ej: Jita, Uedama, J115405)")
+    async def zkill_system_report(self, interaction: discord.Interaction, sistema: str):
+        """
+        Comando público (no requiere admin, a diferencia del resto del grupo):
+        útil para chequear rápido si hay actividad en un sistema puntual —
+        p.ej. un wormhole propio (¿entraron y mataron a alguien?) o un hub
+        concurrido como Jita/Uedama (¿están gankeando ahora mismo?).
+        No depende de la watchlist ni del canal configurado: consulta zKillboard
+        directamente bajo demanda.
+        """
+        await interaction.response.defer(ephemeral=False)
+
+        resolved = await resolve_system_id(sistema)
+        if not resolved:
+            return await interaction.followup.send(
+                f"❌ No se encontró el sistema **{sistema}**. Revisa que el nombre esté escrito "
+                "exactamente igual que en el juego (ej: Jita, Uedama, Amarr)."
+            )
+
+        system_id = resolved["system_id"]
+        system_name = resolved["name"]
+        system_url = f"https://zkillboard.com/system/{system_id}/"
+
+        kills = await fetch_system_kills(system_id, limit=10)
+        if kills is None:
+            return await interaction.followup.send(
+                "❌ No se pudo consultar zKillboard en este momento. Intenta de nuevo más tarde."
+            )
+
+        if not kills:
+            embed = discord.Embed(
+                title=f"🛰️ Actividad en {system_name}",
+                description="Sin killmails registradas recientemente en este sistema.",
+                color=discord.Color.blue(),
+                url=system_url,
+            )
+            return await interaction.followup.send(embed=embed)
+
+        # La API clásica de zKillboard solo trae killmail_id + zkb (valor, hash);
+        # víctima/atacantes/hora hay que resolverlos aparte vía ESI, en paralelo
+        # para no encadenar 10 requests secuenciales.
+        esi_details = await asyncio.gather(*(
+            fetch_killmail_esi(k["killmail_id"], k["zkb"]["hash"]) for k in kills
+        ))
+
+        total_value = sum(k["zkb"].get("totalValue", 0.0) for k in kills)
+
+        embed = discord.Embed(
+            title=f"🛰️ Actividad reciente en {system_name}",
+            description=f"Últimas {len(kills)} killmails · Valor total destruido: {format_isk(total_value)}",
+            color=discord.Color.gold(),
+            url=system_url,
+        )
+
+        lines = []
+        for kill, esi_data in zip(kills, esi_details):
+            if not esi_data:
+                continue
+
+            victim = esi_data.get("victim", {})
+            attackers_count = len(esi_data.get("attackers", []))
+            value = kill["zkb"].get("totalValue", 0.0)
+            kill_url = f"https://zkillboard.com/kill/{kill['killmail_id']}/"
+
+            ship_name = await get_esi_name(victim.get("ship_type_id"), "type")
+            victim_name = (
+                await get_esi_name(victim.get("character_id"), "character")
+                if victim.get("character_id") else "Estructura/NPC"
+            )
+            kill_time = esi_data.get("killmail_time", "")
+
+            lines.append(
+                f"[{victim_name}]({kill_url}) perdió su **{ship_name}** "
+                f"({attackers_count} atacantes, {format_isk(value)}) — {kill_time}"
+            )
+
+        embed.add_field(
+            name="Últimos eventos",
+            value="\n".join(lines) if lines else "Sin detalles disponibles.",
+            inline=False,
+        )
+
+        await interaction.followup.send(embed=embed)
 
     @zkill_group.command(name="corporacion", description="Añade una corporación a la lista de seguimiento de zKill")
     @app_commands.describe(corp_id="ID numérico de la corporación")

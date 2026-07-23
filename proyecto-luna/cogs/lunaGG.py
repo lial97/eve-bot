@@ -31,7 +31,7 @@ class LunaGG(commands.Cog):
     @app_commands.command(name="lol", description="Consulta el perfil de un jugador de League of Legends")
     @app_commands.describe(
         usuario="Nombre#TAG (ej: Faker#KR1)",
-        region="Región del servidor",
+        region="Región del servidor (obligatorio)",
     )
     @app_commands.choices(region=[
         app_commands.Choice(name="NA", value="na"),
@@ -46,13 +46,12 @@ class LunaGG(commands.Cog):
         self,
         interaction: discord.Interaction,
         usuario: str,
-        region: app_commands.Choice[str] = None,
+        region: app_commands.Choice[str],
     ):
         await interaction.response.defer(ephemeral=False)
-        region_value = region.value if region else "na"
 
         try:
-            platform = REGION_CHOICES.get(region_value, "na1")
+            platform = REGION_CHOICES.get(region.value, "na1")
             profile = await get_lol_profile(usuario, platform)
 
             embed = discord.Embed(
@@ -97,7 +96,7 @@ class LunaGG(commands.Cog):
     @app_commands.command(name="tft", description="Consulta el perfil de un jugador de Teamfight Tactics")
     @app_commands.describe(
         usuario="Nombre#TAG (ej: Mortdog#NA1)",
-        region="Región del servidor",
+        region="Región del servidor (obligatorio)",
     )
     @app_commands.choices(region=[
         app_commands.Choice(name="NA", value="na"),
@@ -112,13 +111,12 @@ class LunaGG(commands.Cog):
         self,
         interaction: discord.Interaction,
         usuario: str,
-        region: app_commands.Choice[str] = None,
+        region: app_commands.Choice[str],
     ):
         await interaction.response.defer(ephemeral=False)
-        region_value = region.value if region else "na"
 
         try:
-            platform = REGION_CHOICES.get(region_value, "na1")
+            platform = REGION_CHOICES.get(region.value, "na1")
             profile = await get_tft_profile(usuario, platform)
 
             embed = discord.Embed(
@@ -142,9 +140,9 @@ class LunaGG(commands.Cog):
     @app_commands.command(name="pubg", description="Consulta el perfil de un jugador de PUBG")
     @app_commands.describe(
         usuario="Nombre exacto del jugador",
-        region="Plataforma/Shard",
+        plataforma="Plataforma/Shard (en PC da igual la región geográfica: todas comparten el shard Steam)",
     )
-    @app_commands.choices(region=[
+    @app_commands.choices(plataforma=[
         app_commands.Choice(name="Steam (PC)", value="steam"),
         app_commands.Choice(name="Xbox", value="xbox"),
         app_commands.Choice(name="PlayStation", value="psn"),
@@ -154,13 +152,13 @@ class LunaGG(commands.Cog):
         self,
         interaction: discord.Interaction,
         usuario: str,
-        region: app_commands.Choice[str] = None,
+        plataforma: app_commands.Choice[str] = None,
     ):
         await interaction.response.defer(ephemeral=False)
-        region_value = region.value if region else "steam"
+        plataforma_value = plataforma.value if plataforma else "steam"
 
         try:
-            shard = SHARD_CHOICES.get(region_value, "steam")
+            shard = SHARD_CHOICES.get(plataforma_value, "steam")
             profile = await get_pubg_profile(usuario, shard)
 
             embed = discord.Embed(

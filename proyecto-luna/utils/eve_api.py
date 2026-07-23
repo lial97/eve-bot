@@ -15,6 +15,13 @@ logger = logging.getLogger(__name__)
 # Si CCP cambia la versión de la API, solo hay que actualizar esta constante.
 ESI_BASE = "https://esi.evetech.net/latest"
 
+# API clásica de zKillboard (distinta de R2Z2 de arriba): R2Z2 solo sirve para
+# iterar el stream global en vivo (killmail por killmail, sin filtros). Esta
+# API clásica sí permite filtrar por sistema/corporación/alianza/etc. — es la
+# que usa /zkill sistema para traer el historial reciente de un sistema puntual.
+# Doc: https://github.com/zKillboard/zKillboard/wiki/API-(Killmails)
+ZKB_API_BASE = "https://zkillboard.com/api"
+
 # R2Z2: mecanismo ACTUAL de zKillboard para iterar killmails casi en tiempo real.
 # Reemplaza tanto al websocket como a RedisQ, que zKillboard dio de baja (el repo oficial
 # github.com/zKillboard/RedisQ está archivado, y zkillredisq.stream ya no resuelve).
@@ -180,6 +187,57 @@ async def search_item_type(item_name: str) -> int | None:
         return None
     # /universe/ids/ devuelve {"id": ..., "name": ...} por cada match
     return int(inventory_types[0]["id"])
+
+
+# ----------------------------------------------------------------
+#  Reporte de actividad por sistema (para /zkill sistema)
+# ----------------------------------------------------------------
+
+async def resolve_system_id(name: str) -> dict | None:
+    """
+    Resuelve el nombre de un sistema solar de EVE (ej. "Jita", "Uedama",
+    un wormhole "J115405") a su system_id vía ESI /universe/ids/.
+    Igual que search_item_type: coincidencia exacta únicamente, con
+    reintento en Title Case para el caso típico de un usuario escribiendo
+    en minúsculas.
+    Retorna {"system_id": int, "name": str} o None si no hay match.
+    """
+    url = f"{ESI_BASE}/universe/ids/"
+    result = await post_json(url, [name])
+    systems = (result or {}).get("systems") or []
+
+    if not systems and name != name.title():
+        result = await post_json(url, [name.title()])
+        systems = (result or {}).get("systems") or []
+
+    if not systems:
+        return None
+    return {"system_id": int(systems[0]["id"]), "name": systems[0]["name"]}
+
+
+async def fetch_system_kills(system_id: int, limit: int = 10) -> list[dict] | None:
+    """
+    Trae las killmails más recientes de un sistema desde la API clásica de
+    zKillboard. Cada entrada solo trae killmail_id + zkb (valor, hash, si es
+    NPC/solo/awox) — SIN datos de víctima/atacantes/hora, que hay que resolver
+    aparte vía ESI con fetch_killmail_esi. Retorna como mucho `limit` items,
+    o None si la consulta falló (para distinguir de "sin actividad").
+    """
+    url = f"{ZKB_API_BASE}/kills/systemID/{system_id}/"
+    result = await fetch_json(url)
+    if result is None:
+        return None
+    return result[:limit]
+
+
+async def fetch_killmail_esi(killmail_id: int, kill_hash: str) -> dict | None:
+    """
+    Trae el detalle completo (víctima, atacantes, nave, hora) de una killmail
+    puntual vía ESI, a partir del killmail_id + hash que entrega zKillboard
+    (zKillboard no expone esos datos directamente, solo el resumen zkb).
+    """
+    url = f"{ESI_BASE}/killmails/{killmail_id}/{kill_hash}/"
+    return await fetch_json(url)
 
 
 # ----------------------------------------------------------------

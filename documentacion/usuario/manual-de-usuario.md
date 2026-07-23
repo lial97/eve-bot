@@ -139,12 +139,13 @@ automáticas una vez configurada.
 | `/zkill list` | Muestra la lista de vigilancia actual. |
 | `/zkill remove <id>` | Quita una entidad de la lista. |
 | `/zkill config <valor mínimo> <mostrar kills> <mostrar losses>` | Ajusta filtros de qué se notifica. |
+| `/zkill sistema <sistema>` | Reporte de actividad reciente (kills) en un sistema solar puntual — ej. vigilar un wormhole propio o un hub como Jita/Uedama. No requiere admin, no depende de la watchlist. |
 
-### Fit Advisor
+### Fits (EVE Workbench)
 
 | Comando | Qué hace |
 |---|---|
-| `/fit <nave> <actividad>` | Sugerencia de fit para una nave y actividad, generada con IA (Claude). Requiere `ANTHROPIC_API_KEY` configurada. |
+| `/fit <nave>` | Busca fits publicados en [EVE Workbench](https://eveworkbench.com/fits) para esa nave (nombre exacto). Muestra los más recientes y, al elegir uno, el detalle completo en formato EFT. No usa IA ni requiere ninguna API key. |
 
 ### Noticias oficiales
 
@@ -158,9 +159,9 @@ No existe `/lunagg enable` / `disable`.
 
 | Comando | Qué hace |
 |---|---|
-| `/lol <usuario> [región]` | Perfil de League of Legends. `usuario` en formato `Nombre#TAG`. |
-| `/tft <usuario> [región]` | Perfil de Teamfight Tactics, mismo formato de usuario. |
-| `/pubg <usuario> [región]` | Perfil de PUBG (nombre exacto de jugador). |
+| `/lol <usuario> <región>` | Perfil de League of Legends. `usuario` en formato `Nombre#TAG`. |
+| `/tft <usuario> <región>` | Perfil de Teamfight Tactics, mismo formato de usuario. |
+| `/pubg <usuario> [plataforma]` | Perfil de PUBG (nombre exacto de jugador). En PC la región geográfica no importa: todas comparten el shard Steam. |
 
 **Nota:** requiere `RIOT_API_KEY` y `PUBG_API_KEY` configuradas para funcionar.
 

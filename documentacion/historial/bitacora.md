@@ -7,6 +7,268 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-23 (novena) — `/fit` deja de usar IA, pasa a buscar fits reales en EVE Workbench
+
+### Motivo
+
+El usuario descartó por completo la idea original de `/fit` (sugerencia de
+fit generada con Claude vía Anthropic API): "no sirve, no la quiero, no hay
+presupuesto para tokens de IA para consultar fit de eve". Pidió investigar
+si [eveworkbench.com](https://eveworkbench.com/fits) tiene API pública y,
+si la tiene, cómo se podría implementar una búsqueda de fits reales
+publicados por jugadores en vez de una respuesta generada.
+
+### Investigación (antes de tocar código)
+
+- La doc "oficial" en `devblog.eveworkbench.com/docs/api/` está desactualizada
+  (última edición: agosto 2022) y ya NO coincide con la API real — describe
+  endpoints `/latest/fits/...` que no existen en el servicio actual.
+- Se encontró el spec real y vigente en
+  `https://api.eveworkbench.com/swagger/v1/swagger.json` (Swagger UI en
+  `https://api.eveworkbench.com/`) y se probaron los endpoints relevantes
+  EN VIVO con `curl` (no solo leyendo docs):
+  - `GET /v1/fits/public?page=N` → lista paginada de fits publicados, **sin
+    autenticación**. Ahora mismo: 37,735 fits en 378 páginas de 100. Solo
+    pagina — NO admite filtrar por nave ni por ningún otro criterio.
+  - `GET /v1/fits/{fitId}` y `GET /v1/fits/{fitId}/eft` → detalle completo y
+    EFT (texto plano estándar) de un fit publicado, también **sin
+    autenticación**. Probado con un fit real (Malediction, id
+    `048ce1a8-5845-4755-9273-43dcbbdd3319`).
+  - La API key de EVE Workbench (Basic `clientid:apikey` según la doc vieja,
+    `X-API-KEY` según el spec real) solo hace falta para leer fits
+    **privados** de un personaje autenticado — nada de lo anterior la
+    necesita.
+  - Se confirmó que el `ShipId` que usa EVE Workbench es el mismo `type_id`
+    de ESI (Malediction → 11186 en ambos lados, verificado contra
+    `/universe/ids/`), así que la resolución de nombre de nave puede
+    reutilizar `search_item_type` de `utils/eve_api.py` sin escribir un
+    resolver nuevo.
+- Limitación real detectada: al no haber búsqueda por nave en la API, hacer
+  el filtrado en vivo por cada `/fit` sería pedir hasta 378 páginas por
+  consulta (minutos) — inviable. Se le presentaron al usuario dos caminos
+  (pegar link/id puntual vs. buscador por nave con índice local) y eligió
+  el buscador completo.
+
+### Cambios aplicados
+
+- **Nuevo** `utils/eveworkbench_api.py`: cliente de la API pública de EVE
+  Workbench. `refresh_fit_index()` pagina `/v1/fits/public` completo y arma
+  un índice en memoria `ship_id -> [fits]` (más recientes primero, mismo
+  orden que entrega la API); si falla a mitad de camino aborta y conserva el
+  índice anterior completo (mismo criterio que ya usa
+  `refresh_market_item_index` para el índice de precios). `find_fits_for_ship`
+  consulta ese índice. `fetch_fit_eft` trae el EFT de un fit puntual por su
+  UUID. Reutiliza `get_shared_session`/`DEFAULT_HEADERS` de `utils/eve_api.py`
+  en vez de abrir una sesión aparte.
+- **Nuevo** `cogs/eve_online/fit.py` (reemplaza a `fit_advisor.py`, que se
+  borró): cog `Fit` con `/fit <nave>`. Refresca el índice una vez al día
+  (`@tasks.loop(hours=24)`, patrón idéntico al de `prices.py`). Al buscar,
+  resuelve el nombre de nave a `ship_id` con `search_item_type` (ya existía,
+  funciona igual para naves porque son `inventory_type` en ESI), y si hay
+  matches muestra un embed con los más recientes + un `discord.ui.Select`
+  (mismo patrón ya usado en `admin.py` para `ModuleToggleSelect`) para elegir
+  cuál ver en detalle — al elegir uno, edita el mensaje con el EFT completo
+  en un code block y link directo al fit en eveworkbench.com.
+- Limpieza de todo rastro del viejo asesor de IA, ahora sin ningún uso:
+  - `config.py`: se quitó `ANTHROPIC_API_KEY`.
+  - `pyproject.toml`: se quitó la dependencia `anthropic>=0.25.0`.
+  - `.env` (local) y `.env.example`: se quitó la variable `ANTHROPIC_API_KEY`.
+  - `cogs/eve_online/__init__.py`: `FitAdvisor` → `Fit`.
+  - `cogs/admin.py`: descripción del módulo `eve_online` y `COG_LABELS`
+    actualizados (ya no menciona "fit advisor"/IA).
+  - `utils/command_sync.py`: la lista de cogs del módulo `eve_online` tenía
+    `"FitAdvisor"` hardcodeada — si no se corregía a `"Fit"`, el nuevo
+    comando `/fit` habría quedado filtrado/no sincronizado para los
+    servidores con ese módulo activo. Se detectó con un grep de repaso
+    después del resto de cambios, no en el diseño inicial.
+- `documentacion/usuario/manual-de-usuario.md`: sección "Fit Advisor" →
+  "Fits (EVE Workbench)" con la nueva forma de uso; de paso se agregó
+  `/zkill sistema` a la tabla de zKillboard, que había quedado sin
+  documentar en la entrada anterior (octava).
+
+### Verificación
+
+- `python3 -m py_compile` sobre todos los archivos `.py` tocados/nuevos: sin
+  errores.
+- `grep` de repaso por todo `proyecto-luna` para `fit_advisor`/`FitAdvisor`/
+  `ANTHROPIC`/`anthropic`: limpio salvo el hallazgo de `command_sync.py`
+  arriba, ya corregido.
+- Pendiente: no se corrió el bot — falta probar en vivo que el índice se
+  construye bien contra la API real (aunque cada endpoint se probó suelto
+  con `curl` durante la investigación) y que el `Select` de Discord
+  funciona como se espera.
+
+### Estado
+
+Cambios de código listos, sin desplegar ni probar en vivo. Nota para la
+próxima sesión: si se quiere, correr `uv lock`/`uv sync` para que
+`uv.lock` refleje la baja de la dependencia `anthropic` (no se tocó el
+lockfile en esta sesión).
+
+---
+
+## 2026-07-23 (octava) — `/lol` y `/tft` exigen región + nuevo `/zkill sistema`
+
+### Motivo
+
+El usuario reportó dos pendientes:
+
+1. En `/lol` y `/tft`, `región` era un parámetro opcional (default silencioso
+   a `na`/`na1`). Si el jugador consultado no juega en NA, la consulta a la
+   Riot API terminaba mirando la plataforma equivocada y devolvía datos a
+   medias (o vacíos) sin avisar que la región usada no era la real del
+   jugador.
+2. Faltaba una forma de monitorear actividad de zKillboard por **sistema**
+   (no solo por entidad en la watchlist). Caso de uso concreto: un wormhole
+   propio (¿entraron y mataron a alguien?) o un hub concurrido como Jita/
+   Uedama (¿están gankeando ahí ahora mismo?).
+
+### Cambios aplicados
+
+- `cogs/lunaGG.py`: en `/lol` y `/tft`, el parámetro `region` pasó de
+  `app_commands.Choice[str] = None` (con fallback a `"na"`) a
+  `app_commands.Choice[str]` sin default — Discord ahora lo marca como
+  obligatorio en el propio cliente, no hay forma de omitirlo. `/pubg` se
+  dejó tal cual (el usuario no lo mencionó; ahí el fallback a `steam` sigue
+  teniendo sentido porque la mayoría de la base de PUBG está en ese shard).
+- `utils/eve_api.py`: tres funciones nuevas para soportar el reporte por
+  sistema:
+  - `resolve_system_id(name)`: resuelve un nombre de sistema (ej. "Jita",
+    "J115405") a su `system_id` vía ESI `/universe/ids/` — mismo patrón de
+    coincidencia exacta + reintento en Title Case que ya usaba
+    `search_item_type` para items.
+  - `fetch_system_kills(system_id, limit)`: trae las killmails recientes de
+    ese sistema desde la **API clásica** de zKillboard (`zkillboard.com/api`,
+    NO R2Z2 — R2Z2 solo sirve para iterar el stream global en vivo, no
+    permite filtrar por sistema).
+  - `fetch_killmail_esi(killmail_id, hash)`: la API clásica de zKillboard
+    solo entrega `killmail_id` + resumen `zkb` (valor, hash); víctima,
+    atacantes y hora hay que resolverlos aparte vía ESI
+    `/killmails/{id}/{hash}/`.
+- `cogs/eve_online/zkill.py`: nuevo subcomando **`/zkill sistema <sistema>`**.
+  A diferencia del resto del grupo `/zkill` (config, corporación, alianza,
+  add_char, list, remove), este NO requiere permisos de administrador — es
+  una consulta de solo lectura bajo demanda, no toca la watchlist ni el
+  canal configurado del guild. Resuelve el nombre a `system_id`, trae hasta
+  10 killmails recientes de zKillboard, las enriquece en paralelo vía ESI
+  (`asyncio.gather`, para no encadenar 10 requests secuenciales) y arma un
+  embed con el valor total destruido y el detalle de cada pérdida (piloto,
+  nave, cantidad de atacantes, valor, hora, link directo al kill).
+- `documentacion/usuario/manual-de-usuario.md`: `/lol <usuario> [región]` y
+  `/tft <usuario> [región]` pasaron a `<región>` (sin corchetes) para
+  reflejar que ya es obligatoria.
+
+### Adenda — `/pubg`: `region` renombrado a `plataforma`
+
+El usuario aclaró que en PUBG la región geográfica no aplica igual que en
+LoL/TFT: no hay servidores estáticos por región, un mismo jugador de PC
+puede jugar partidas en NA/EU/Asia indistintamente, y todas esas partidas
+caen bajo el mismo shard `steam` de la API de PUBG (esto ya estaba reflejado
+en `SHARD_CHOICES` de `utils/pubg_api.py`, que sólo distingue plataforma:
+steam/xbox/psn/kakao). El problema era solo de nomenclatura: el parámetro
+en `cogs/lunaGG.py` se seguía llamando `region` pese a ser plataforma, lo
+cual inducía a pensar que aplicaba el mismo caso que LoL/TFT.
+
+- `cogs/lunaGG.py`: parámetro de `/pubg` renombrado de `region` a
+  `plataforma` (en la firma de la función, `@app_commands.describe` y
+  `@app_commands.choices`), con la descripción aclarando explícitamente que
+  en PC la región geográfica no importa. Sigue siendo opcional con default
+  `"steam"` — a diferencia de `/lol`/`/tft`, aquí sí tiene sentido un
+  default porque no hay ambigüedad de datos "a medias" al omitirlo.
+- `documentacion/usuario/manual-de-usuario.md`: `/pubg <usuario> [región]`
+  → `/pubg <usuario> [plataforma]`, con la misma aclaración.
+
+### Verificación
+
+- `python3 -m py_compile` sobre `cogs/lunaGG.py`, `cogs/eve_online/zkill.py`
+  y `utils/eve_api.py`: sin errores de sintaxis.
+- Pendiente: probar en vivo contra Discord (requiere reinicio del bot) y
+  contra la Riot API / zKillboard reales — no se corrió el bot en esta
+  sesión.
+
+### Estado
+
+Cambios de código listos, sin desplegar ni probar en vivo todavía. El
+usuario adelantó que vienen "un par de cambios más" en la misma sesión.
+
+---
+
+## 2026-07-22 (séptima) — Despliegue en Oracle de `/donate`/`/report` + `.env` de producción al día
+
+### Motivo
+
+Tras el push/pull de la entrada anterior (sexta), el código ya estaba en el
+servidor pero `REPORT_CHANNEL_ID` no existía en el `.env` de producción (no
+se sincroniza por git a propósito) y `/report` no habría funcionado ahí. El
+usuario pidió entrar por SSH, configurar todo, supervisar y confirmar que
+quedara perfecto — con el ID de su servidor (`555072881751490588`, que
+resultó ser el mismo valor que ya tenía `OWNER_GUILD_ID`) y el ID del canal
+de reportes (`1529564851926732931`).
+
+### Diagnóstico antes de tocar nada
+
+- `git status`/`git log -1` en el servidor: rama `server-oracle`, HEAD
+  `347bbfb`, idéntico al repo local — el pull ya se había hecho bien, sin
+  drift de código.
+- `modules.json` del servidor: diff vacío contra el del repo — 11 módulos,
+  `donate` ya no aparece, `social` activo.
+- `.env`: se inspeccionó la estructura (nombres de variable y si estaban
+  vacías/con valor) sin imprimir ningún valor sensible en ningún momento —
+  ni el token, ni las API keys. Confirmado: faltaba `REPORT_CHANNEL_ID`,
+  `BOT_USER_AGENT` y `PAYPAL_DONATE_URL`; sobraba `EVE_REGION_JITA` (sin uso
+  en el código actual). `EVE_SSO_CLIENT_ID`/`EVE_SSO_CLIENT_SECRET` estaban
+  vacías pero con un comentario "opcional, a futuro — verificación de
+  personaje" — son placeholders a propósito, no basura, así que no se
+  tocaron (corrección respecto a como se las había caracterizado antes de
+  ver ese comentario).
+- Logs de las últimas 24h: los 429 / "límite de 200 comandos/día" (error
+  30034) del incidente de esta mañana (04:34–06:21 UTC) ya no aparecían
+  desde entonces — el reinicio más reciente (antes de esta sesión) ya había
+  sincronizado los 8 servidores sin problema, así que era seguro reiniciar
+  de nuevo.
+
+### Cambios aplicados en `proyecto-luna/.env` (servidor Oracle, no versionado)
+
+Cada cambio se hizo con backup previo del `.env` completo
+(`.env.bak-<timestamp>`, quedaron 3 en el servidor de esta sesión) y
+verificación con `from config import ...` (venv real del servicio) antes de
+reiniciar el proceso en vivo:
+
+| Variable | Valor | Motivo |
+|---|---|---|
+| `REPORT_CHANNEL_ID` | `1529564851926732931` | Requerido por el nuevo `/report` |
+| `BOT_USER_AGENT` | `LunaBot/1.0 (Discord bot; contacto: lunabot.developers@gmail.com)` | Contacto real para zKillboard/ESI (antes usaba el genérico por defecto) |
+| `PAYPAL_DONATE_URL` | `https://www.paypal.me/lial97` | Antes `/donate` mostraba el placeholder `paypal.me/TU_LINK_AQUI` en producción |
+
+`EVE_REGION_JITA` se dejó tal cual — se le preguntó explícitamente al
+usuario si borrarla (al no usarla ningún código) y decidió mantenerla.
+
+### Verificación
+
+- Dos reinicios de `lunabot.service` durante la sesión (uno tras
+  `REPORT_CHANNEL_ID`, otro tras `BOT_USER_AGENT`/`PAYPAL_DONATE_URL`).
+  Ambos con arranque limpio: los 11 módulos cargados, `Bot conectado como
+  LUNA BOT#0861`, `Comandos globales eliminados de Discord: 0`, `Comandos
+  filtrados por módulo sincronizados en 8 servidores`, cero errores o
+  warnings en los logs desde cada reinicio.
+- `systemctl is-active` → `active`, `is-enabled` → `enabled`.
+- Un intento de verificar `/donate`/`/report` directo contra la API REST de
+  Discord (`GET .../applications/{id}/guilds/{guild}/commands`) falló con
+  403 en el endpoint `/applications/@me` — se abandonó esa vía en vez de
+  insistir contra la app en producción, apoyándose en cambio en los logs de
+  sync (ya concluyentes) y en la verificación local previa (commit sexta)
+  de que `bot.tree.get_commands()` registra `donate`/`report` sin colisión.
+  Pendiente que el usuario confirme `/donate` y `/report` directo en
+  Discord como último paso.
+
+### Estado
+
+Desplegado y verificado en Oracle. Sin cambios de código en esta entrada
+(solo configuración de `.env` en el servidor) — no requiere commit en el
+repo, salvo esta nota de bitácora.
+
+---
+
 ## 2026-07-22 (sexta) — `/donate` deja de ser módulo + nuevo comando `/report`
 
 ### Motivo

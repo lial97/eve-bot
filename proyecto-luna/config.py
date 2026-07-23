@@ -118,10 +118,6 @@ INACTIVITY_DAYS = _parse_int_env("INACTIVITY_DAYS", os.getenv("INACTIVITY_DAYS",
 _eve_corp_id_raw = os.getenv("EVE_CORP_ID")
 EVE_CORP_ID = _parse_int_env("EVE_CORP_ID", _eve_corp_id_raw) if _eve_corp_id_raw else None
 
-# API key de Anthropic para el fit advisor con Claude AI.
-# Solo necesaria si el módulo eve_online está habilitado en modules.json.
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
-
 # ----------------------------------------------------------------
 #  LUNA GG (Riot y PUBG)
 # ----------------------------------------------------------------

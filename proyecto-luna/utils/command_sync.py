@@ -21,7 +21,7 @@ MODULE_COG_NAMES = {
     "prestige": ["PrestigeCog"],
     "timestamps": ["Timestamps"],
     "music": ["Music"],
-    "eve_online": ["Zkill", "Prices", "EventsEve", "FitAdvisor"],
+    "eve_online": ["Zkill", "Prices", "EventsEve", "Fit"],
     "autorole": ["AutoRole"],
     "lunagg": ["LunaGG"],
     "social": ["Social"],
