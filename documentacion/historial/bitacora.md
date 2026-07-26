@@ -7,6 +7,69 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-07-26 — Fix de `/timestamp`: asumía hora UTC en vez de la zona horaria del usuario
+
+### Motivo
+
+El usuario reportó que `/timestamp dia:26 mes:07 anio:2026 hora:15 minuto:00
+estilo:Relativo` (pensando en 3pm hora Colombia) generó un timestamp que
+Discord mostraba como "hace unas horas" en vez de "en el futuro", lo cual
+consideró incorrecto porque lo usó a las 12:00 hora Colombia del mismo día.
+
+### Diagnóstico
+
+El cálculo aritmético del epoch era correcto en sí mismo, pero el comando
+construía la fecha con `tzinfo=timezone.utc` fijo (`cogs/timestamps.py`
+línea 53 original) — es decir, interpretaba `hora: 15` como 15:00 **UTC**,
+no como 15:00 hora Colombia. Colombia es UTC-5, así que el epoch resultante
+quedaba 5 horas antes de lo que el usuario tenía en mente:
+
+- Epoch generado (bug): `1785078000` → 2026-07-26 15:00 UTC = 10:00 Colombia
+  (ya pasado respecto al momento de invocación, ~12:00 Colombia).
+- Epoch esperado: `1785096000` → 2026-07-26 20:00 UTC = 15:00 Colombia
+  (correctamente en el futuro).
+
+No había ningún parámetro ni configuración de zona horaria en el comando;
+todo se asumía UTC de forma silenciosa.
+
+### Cambios aplicados en `cogs/timestamps.py`
+
+- Se reemplazó el `tzinfo=timezone.utc` fijo por `ZoneInfo(zona_horaria)`,
+  usando el módulo estándar `zoneinfo`.
+- Nuevo parámetro opcional `zona_horaria` (con `choices` para Colombia,
+  México, Argentina, Chile, Perú, Venezuela, España y UTC/Hora EVE),
+  por defecto `America/Bogota`.
+- `pyproject.toml`: se agregó la dependencia `tzdata` para asegurar que la
+  base de datos de zonas horarias esté disponible independientemente del
+  sistema operativo donde se despliegue el bot (`zoneinfo` depende de datos
+  del SO si no se incluye este paquete).
+
+### Archivos tocados
+
+| Archivo | Cambio |
+|---|---|
+| `cogs/timestamps.py` | Interpretación de fecha/hora según `zona_horaria` elegida (default Colombia) en vez de UTC fijo |
+| `pyproject.toml` | Dependencia `tzdata` agregada |
+
+### Verificación
+
+- `python3 -m py_compile cogs/timestamps.py` → sin errores.
+- Cálculo manual reproduciendo el caso reportado: con `zona_horaria`
+  por defecto (`America/Bogota`), `dia 26 mes 07 anio 2026 hora 15 minuto 00`
+  ahora da epoch `1785096000` (20:00 UTC = 15:00 Colombia), en vez del
+  `1785078000` erróneo de antes.
+- No hay test automatizado para este cog (requiere simular una interacción
+  de Discord); `pytest` no está instalado en este entorno (falta el grupo
+  de dependencias `dev` del `pyproject.toml`), así que no se corrió la
+  suite completa.
+
+### Estado
+
+Corregido. Pendiente: desplegar y que el usuario confirme en producción que
+`/timestamp` con Colombia por defecto da la hora esperada.
+
+---
+
 ## 2026-07-23 (décima) — Incidente en producción: `/fit` entraba en loop infinito contra la API de EVE Workbench
 
 ### Motivo
@@ -3690,5 +3753,5 @@ interacción de Discord), así que quedó sin cobertura automatizada.
 
 ---
 
-*Última actualización: 23 de julio de 2026 — `/broadcast` y `/welcome set_message` pasan a un Modal para permitir saltos de línea.*
+*Última actualización: 26 de julio de 2026 — `/timestamp` interpreta la fecha/hora según zona horaria elegida (default Colombia) en vez de asumir UTC.*
 
