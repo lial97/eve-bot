@@ -7,6 +7,59 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-08-07 — Se quita el borrado de mensajes de miembros no verificados
+
+### Motivo
+
+El usuario reportó que el bot borraba los mensajes de miembros con el rol de
+"no verificado" y que esa no era la idea: quería que los miembros no
+verificados pudieran escribir con normalidad en el servidor.
+
+### Diagnóstico
+
+En `cogs/moderation.py`, el listener `on_message` de la cog `Moderation`
+tenía un bloque ("1. Restricción de canal para usuarios no verificados") que,
+cuando el servidor tenía configurados `role_not_verified` y
+`verification_channel` (vía `/config`, ver `cogs/admin.py`), borraba
+cualquier mensaje de un miembro con el rol de "no verificado" que escribiera
+fuera del canal de verificación, y le enviaba un aviso de 10s pidiéndole
+esperar a ser verificado. Era intencional en el diseño original, pero no el
+comportamiento que el usuario quería.
+
+### Cambios aplicados en `cogs/moderation.py`
+
+- Se eliminó por completo el bloque de restricción de canal (borrado del
+  mensaje + aviso) dentro de `on_message`; el listener ahora solo corre la
+  AutoModeración por puntuación (spam/phishing/scam), que es un sistema
+  independiente y no se tocó.
+- Se eliminaron los métodos auxiliares `_has_verified_role` y
+  `_has_pending_role`, que quedaron sin ningún caller tras retirar la
+  restricción (los comandos `/verify` y `/unverify` gestionan los roles
+  directamente con `add_roles`/`remove_roles`, no usaban estos helpers).
+- Se actualizó el docstring de la clase `Moderation` para reflejar que
+  `on_message` ya no restringe canales.
+- No se tocaron `role_verified`, `role_not_verified`, `verification_channel`
+  en `database.py`/`cogs/admin.py`: siguen existiendo como configuración de
+  servidor (para `/verify`, `/unverify` y el panel de `/config`), simplemente
+  ya no se usan para bloquear en qué canal puede escribir un no verificado.
+
+### Archivos tocados
+
+| Archivo | Cambio |
+|---|---|
+| `cogs/moderation.py` | Se quita el borrado/aviso a no verificados en `on_message`; se eliminan `_has_verified_role` y `_has_pending_role` (código muerto tras el cambio) |
+
+### Verificación
+
+- `python3 -m py_compile cogs/moderation.py` → sin errores.
+- `grep -n "_has_verified_role\|_has_pending_role" cogs/moderation.py` → sin
+  resultados, confirmando que no quedó código muerto colgando.
+- Pendiente: reiniciar el bot en producción para que tome el cambio, y
+  confirmar en vivo que un miembro con el rol de no verificado puede escribir
+  en cualquier canal sin que se borre el mensaje.
+
+---
+
 ## 2026-07-26 — Fix de `/timestamp`: asumía hora UTC en vez de la zona horaria del usuario
 
 ### Motivo

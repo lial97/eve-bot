@@ -21,7 +21,7 @@ class Moderation(commands.Cog):
     Cog de moderación automática y manual.
     Funciones automáticas (sin comandos):
       - on_member_join: asigna un rol de revisión a cuentas nuevas (< NEW_ACCOUNT_DAYS días)
-      - on_message: restringe a usuarios no verificados y borra mensajes sospechosos
+      - on_message: borra mensajes sospechosos (AutoModeración por puntuación)
     Comandos de staff (prefijo !):
       !verify / !unverify — cambia el estado de verificación de un miembro
       !warn — registra una advertencia formal en el canal de logs de moderación
@@ -33,18 +33,6 @@ class Moderation(commands.Cog):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await check_module_enabled(interaction, "moderation")
-
-    def _has_verified_role(self, member: discord.Member, config) -> bool:
-        # Si no hay rol de verificado configurado, tratamos a todos como verificados
-        # para no romper el flujo en servidores sin sistema de verificación.
-        if config.role_verified is None:
-            return True
-        return any(role.id == config.role_verified for role in member.roles)
-
-    def _has_pending_role(self, member: discord.Member, config) -> bool:
-        if config.role_not_verified is None:
-            return False
-        return any(role.id == config.role_not_verified for role in member.roles)
 
     async def _log(self, guild: discord.Guild, embed: discord.Embed, admin: bool = False) -> None:
         """
@@ -191,8 +179,7 @@ class Moderation(commands.Cog):
     async def on_message(self, message: discord.Message):
         """
         Sistemas activos en cada mensaje:
-          1. Restricción de canal para no verificados.
-          2. AutoModeración por puntuación (Spam, Phishing, Scam).
+          1. AutoModeración por puntuación (Spam, Phishing, Scam).
         """
         if message.author.bot or not message.guild:
             return
@@ -202,21 +189,7 @@ class Moderation(commands.Cog):
 
         config = await asyncio.to_thread(get_or_create_guild_config, message.guild.id)
 
-        # 1. Restricción de canal para usuarios no verificados
-        if config.role_not_verified is not None and config.verification_channel is not None:
-            if self._has_pending_role(message.author, config) and not self._has_verified_role(message.author, config):
-                if message.channel.id != config.verification_channel:
-                    try:
-                        await message.delete()
-                    except discord.Forbidden:
-                        pass
-                    await message.channel.send(
-                        f"{message.author.mention}, espera a ser verificado antes de escribir en otros canales.",
-                        delete_after=10,
-                    )
-                    return
-
-        # 2. AutoModeración Inteligente (Puntuación)
+        # AutoModeración Inteligente (Puntuación)
         if not getattr(config, 'automod_enabled', 0):
             return
 
