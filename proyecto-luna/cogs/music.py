@@ -53,6 +53,13 @@ YTDL_OPTIONS = {
     # confía en el PATH) para no depender de que el PATH del proceso que corre
     # el bot tenga agregado ~/.deno/bin.
     "js_runtimes": {"deno": {"path": YTDL_DENO_PATH}},
+    # Forzamos el cliente "web_embedded": desde ago/2026 YouTube exige un PO
+    # Token (proof-of-origin) para los formatos de audio de los clientes
+    # android_vr/tv/mweb, y sin ese token la descarga real del stream devuelve
+    # 403 aunque la extracción de metadata funcione. web_embedded es, por ahora,
+    # el único cliente que entrega URLs descargables sin requerir PO Token.
+    # Ver https://github.com/yt-dlp/yt-dlp/issues/12482
+    "extractor_args": {"youtube": {"player_client": ["web_embedded"]}},
 }
 
 # Opciones para FFmpeg al reproducir un archivo YA DESCARGADO en disco.

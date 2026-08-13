@@ -7,6 +7,76 @@ Complementa a `bitacora-de-versiones.md` (resumen por versión).
 
 ---
 
+## 2026-08-13 — Fix: el bot no reproducía música (yt-dlp devolvía 403)
+
+### Motivo
+
+El usuario reportó que el bot dejó de reproducir música: al pedir una
+canción respondía como si la URL fuera inválida.
+
+### Diagnóstico
+
+Se entró por SSH a la VPS (Oracle Cloud, `alexanderlinares_dev@34.130.226.237`,
+llave en `credential/lunabot-key`) y se revisó `journalctl -u lunabot`. Los
+logs mostraban, para cada intento de reproducción:
+
+```
+ERROR: unable to download video data: HTTP Error 403: Forbidden
+INFO:cogs.music:yt-dlp no pudo descargar '<url>': ...
+```
+
+Se reprodujo el error manualmente corriendo yt-dlp a mano en el servidor
+(`yt-dlp -v --cookies cookies.txt -f bestaudio -o ... <url>`). La extracción
+de metadata funcionaba bien, pero la descarga real del stream de audio
+fallaba con 403. El log en modo verbose (`-v`) señaló la causa exacta:
+
+> YouTube is forcing SABR streaming for this client
+> [pot] PO Token Providers: none
+
+Desde ~agosto/2026 YouTube exige un "PO Token" (proof-of-origin) para
+descargar el audio real de los clientes que yt-dlp usa por defecto
+(`android_vr`, `tv`, `mweb`, etc.), y el bot no tenía ningún proveedor de
+PO Token configurado. yt-dlp ya estaba en su última versión (`2026.7.4`),
+así que no era un problema de versión desactualizada — es la nueva
+restricción de YouTube (ver
+[yt-dlp#12482](https://github.com/yt-dlp/yt-dlp/issues/12482)).
+
+Se probaron distintos `player_client` de yt-dlp (`tv`, `web_embedded`,
+`web_safari`, `mweb`, `tv_simply`) contra 2 videos de prueba. Solo
+`web_embedded` descargó el audio completo sin pedir PO Token; el resto
+fallaba con 403 o "Requested format is not available".
+
+### Cambios aplicados en `cogs/music.py`
+
+- Se agregó `"extractor_args": {"youtube": {"player_client": ["web_embedded"]}}`
+  a `YTDL_OPTIONS`, forzando a yt-dlp a usar el cliente `web_embedded` para
+  extraer y descargar audio de YouTube, evitando así el requisito de PO
+  Token que bloquea a los demás clientes.
+- No se tocó `cookiefile` ni `js_runtimes` (deno) — siguen siendo necesarios
+  para el challenge de JS y para que YouTube no bloquee la IP de datacenter.
+
+### Verificación
+
+- Se probó manualmente en el servidor: descarga exitosa de 2 canciones
+  distintas con `player_client=web_embedded`.
+- Se subió `music.py` corregido a la VPS (`scp`) y se reinició el servicio
+  (`sudo systemctl restart lunabot`). El bot arrancó limpio, el módulo
+  `music` cargó sin errores y quedó conectado como `LUNA BOT#0861`.
+- Pendiente que el usuario confirme reproducción real desde Discord
+  (`/play` o equivalente).
+
+### Nota para el futuro
+
+Este es un problema del lado de YouTube que puede volver a cambiar sin
+aviso (es una carrera armamentista constante entre yt-dlp y las
+protecciones anti-bot de YouTube). Si vuelve a fallar con 403 en el
+futuro, repetir el diagnóstico: correr yt-dlp a mano en modo verbose
+(`-v`) contra una URL que falle y revisar si pide PO Token o si cambió de
+nuevo el cliente que funciona sin él. Ver también
+[[project_lunabot_backup]] para la ubicación del respaldo de `.env`/`bot.db`.
+
+---
+
 ## 2026-08-07 — Se quita el borrado de mensajes de miembros no verificados
 
 ### Motivo
