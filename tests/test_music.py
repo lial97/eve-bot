@@ -29,22 +29,15 @@ def _make_music_cog():
     return Music(bot=fake_bot)
 
 
-async def test_extract_metadata_returns_none_on_download_error(monkeypatch):
+async def test_download_audio_returns_none_on_download_error(monkeypatch):
     """
     Bug corregido: antes _extract_metadata no capturaba DownloadError, así que
     la excepción se propagaba hasta play() (que ya había hecho defer()) sin
     que nadie llamara a followup.send() — la interacción se quedaba
-    "pensando" hasta expirar sola.
+    "pensando" hasta expirar sola. _download_audio (que ahora hace tanto la
+    resolución como la descarga en una sola llamada a yt-dlp) también debe
+    capturar DownloadError.
     """
-    monkeypatch.setattr(music_module, "YoutubeDL", _FakeYDLRaises)
-    cog = _make_music_cog()
-
-    result = await cog._extract_metadata("una canción que no existe")
-
-    assert result is None
-
-
-async def test_download_audio_returns_none_on_download_error(monkeypatch):
     monkeypatch.setattr(music_module, "YoutubeDL", _FakeYDLRaises)
     cog = _make_music_cog()
 

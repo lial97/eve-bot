@@ -3878,3 +3878,60 @@ interacción de Discord), así que quedó sin cobertura automatizada.
 
 *Última actualización: 26 de julio de 2026 — `/timestamp` interpreta la fecha/hora según zona horaria elegida (default Colombia) en vez de asumir UTC.*
 
+---
+
+## 2026-08-14 — `/play`: fusionar resolución + descarga en una sola llamada a yt-dlp
+
+### Motivo
+
+El usuario reportó demasiada latencia entre pedir una canción con `/play` y
+que empezara a sonar. Cada `/play` hacía **dos** llamadas completas e
+independientes a yt-dlp: `_extract_metadata()` (solo resolvía título/URL) y
+luego `_download_audio()`, que volvía a resolver el video **desde cero**
+(mismo challenge JS de YouTube vía Deno, misma autenticación con cookies)
+antes de recién ahí descargar el archivo. Como el bot corre en una IP de
+datacenter (Oracle Cloud), ese challenge + autenticación es un costo fijo no
+trivial por canción, y se estaba pagando dos veces en vez de una.
+
+No se tocó el streaming directo de la URL de audio a FFmpeg — sigue
+descargándose a disco antes de reproducir, porque streamear la URL de
+`googlevideo.com` directo da 403 (la URL queda atada a la sesión que resolvió
+el challenge, y el servidor no tiene esa sesión). Eso ya se intentó y se
+revirtió antes (commit `c510b6d`), está documentado en
+`cogs/music.py:28-34` y en `documentacion/operaciones/guia-mantenimiento-bot.md`
+sección 7, y no es parte de este cambio.
+
+### Cambio
+
+| Pieza | Antes | Ahora |
+|-------|-------|-------|
+| `cogs/music.py` → `_extract_metadata()` | Resolvía título/URL sin descargar (1ª llamada a yt-dlp) | Eliminada |
+| `cogs/music.py` → `_download_audio()` | Recibía la URL ya resuelta y volvía a resolver + descargar (2ª llamada a yt-dlp) | Recibe el `search` crudo del usuario (nombre o URL) y resuelve + descarga en **una sola** llamada a yt-dlp; acepta un callback opcional `on_metadata_ready(title)` disparado vía `progress_hooks` de yt-dlp en cuanto se conoce el título, sin esperar a que termine la descarga completa |
+| `cogs/music.py` → `play()` | Llamaba a `_extract_metadata()` y luego a `_download_audio()` con el resultado | Envía un placeholder "🔎 Buscando…", llama una sola vez a `_download_audio()`, y el mensaje se edita a "🔍 Encontré: X — descargando…" en cuanto el callback dispara |
+| Mensaje de error | Distinguía "no pude encontrar" (fallo en metadata) de "no pude descargar" (fallo en descarga) | Un solo mensaje genérico: "No pude encontrar o descargar la canción solicitada." (ya no se puede distinguir la causa con una sola llamada) |
+
+No se tocó `YTDL_OPTIONS`, `FFMPEG_OPTIONS`, `_advance_queue`, la estructura
+de `self.queues`, ni ningún otro comando del cog.
+
+### Verificación
+
+`python3 -m py_compile cogs/music.py` + `pytest tests/` (5 passed). El test
+`test_extract_metadata_returns_none_on_download_error` en `tests/test_music.py`
+se eliminó (función ya no existe) y su cobertura quedó consolidada en
+`test_download_audio_returns_none_on_download_error`, que sigue verificando
+que `DownloadError` se capture sin dejar la interacción "pensando".
+
+No se probó en vivo contra un canal de voz real ni se midió la reducción
+real de latencia (requiere credenciales/entorno de Discord y de YouTube que
+no están disponibles en este entorno de desarrollo) — pendiente de que el
+usuario lo valide en producción.
+
+### Pendiente
+
+- Evaluadas pero descartadas por ahora (a pedido del usuario, para mantener
+  el cambio de bajo riesgo): caché de canciones ya descargadas por video ID
+  (evita re-descargar canciones repetidas), y prefetch de la 2ª+ canción de
+  la cola mientras suena la actual (hace casi instantáneo encolar mientras
+  hay música sonando). Quedan documentadas como fases 2 y 3 si se necesita
+  más velocidad más adelante.
+

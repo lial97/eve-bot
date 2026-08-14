@@ -100,59 +100,56 @@ class Music(commands.Cog):
         # evitando un KeyError en la primera llamada.
         return self.queues.setdefault(guild_id, [])
 
-    async def _extract_metadata(self, search: str) -> dict | None:
+    async def _download_audio(self, search: str, *, on_metadata_ready=None) -> dict | None:
         """
-        Resuelve título y URL de YouTube sin descargar el archivo (rápido).
-        Permite responder al usuario en pocos segundos mientras la descarga sigue.
-        """
-        loop = self.bot.loop
+        Resuelve y descarga el audio en una sola llamada a yt-dlp (antes eran dos
+        llamadas independientes — _extract_metadata + _download_audio — que
+        resolvían el video dos veces, pagando dos veces el challenge JS de
+        YouTube vía Deno y la autenticación con cookies. Fusionarlas reduce a
+        la mitad ese costo fijo por canción).
 
-        def _run():
-            try:
-                with YoutubeDL(YTDL_OPTIONS) as ydl:
-                    info = ydl.extract_info(search, download=False)
-                    if info and "entries" in info:
-                        info = info["entries"][0]
-                    return info
-            except DownloadError as e:
-                # Video privado/eliminado/restringido por región, etc. — sin este
-                # try/except la excepción se propagaba hasta play(), que ya había
-                # hecho defer(): nadie llamaba a followup.send() y la interacción
-                # se quedaba "pensando" hasta expirar sola, sin mensaje de error.
-                logger.info("yt-dlp no pudo resolver %r: %s", search, e)
-                return None
-
-        info = await loop.run_in_executor(None, _run)
-        if info is None:
-            return None
-
-        return {
-            "title": info.get("title", "Canción sin título"),
-            "webpage_url": info.get("webpage_url"),
-        }
-
-    async def _download_audio(self, source: str, *, title: str | None = None) -> dict | None:
-        """
-        Descarga el audio a un archivo temporal único.
-        `source` debe ser una URL de YouTube (idealmente la de _extract_metadata).
+        `search` puede ser una URL de YouTube o un término de búsqueda.
+        `on_metadata_ready(title)`, si se pasa, se invoca en cuanto yt-dlp
+        resuelve el título (vía progress_hooks), sin esperar a que termine la
+        descarga completa — permite avisarle al usuario qué se encontró
+        mientras el archivo sigue bajando. Corre en el hilo del executor, no
+        en el loop de asyncio.
         Es bloqueante (I/O + red), por eso se ejecuta en run_in_executor.
         """
         loop = self.bot.loop
         unique_id = uuid.uuid4().hex
+        notified = False
+
+        def _on_progress(status):
+            nonlocal notified
+            if notified or on_metadata_ready is None:
+                return
+            title = status.get("info_dict", {}).get("title")
+            if not title:
+                return
+            notified = True
+            asyncio.run_coroutine_threadsafe(on_metadata_ready(title), loop)
+
         download_opts = {
             **YTDL_OPTIONS,
             "outtmpl": os.path.join(MUSIC_CACHE_DIR, f"{unique_id}.%(ext)s"),
+            "progress_hooks": [_on_progress],
         }
 
         def _run():
             try:
                 with YoutubeDL(download_opts) as ydl:
-                    info = ydl.extract_info(source, download=True)
+                    info = ydl.extract_info(search, download=True)
                     if info and "entries" in info:
                         info = info["entries"][0]
                     return info
             except DownloadError as e:
-                logger.info("yt-dlp no pudo descargar %r: %s", source, e)
+                # Video privado/eliminado/restringido, búsqueda sin resultados,
+                # error de descarga, etc. — sin este try/except la excepción se
+                # propagaba hasta play(), que ya había hecho defer(): nadie
+                # llamaba a followup.send() y la interacción se quedaba
+                # "pensando" hasta expirar sola, sin mensaje de error.
+                logger.info("yt-dlp no pudo resolver/descargar %r: %s", search, e)
                 return None
 
         info = await loop.run_in_executor(None, _run)
@@ -164,7 +161,7 @@ class Music(commands.Cog):
             return None
 
         return {
-            "title": title or info.get("title", "Canción sin título"),
+            "title": info.get("title", "Canción sin título"),
             "webpage_url": info.get("webpage_url"),
             "file_path": downloads[0]["filepath"],
         }
@@ -395,8 +392,9 @@ class Music(commands.Cog):
     async def play(self, interaction: discord.Interaction, *, search: str):
         """
         Slash command: /play [search]
-        Fase 1: resuelve título/URL (rápido) y avisa al usuario.
-        Fase 2: descarga el audio a un archivo temporal y lo encola.
+        Resuelve y descarga el audio en una sola llamada a yt-dlp (_download_audio),
+        avisando al usuario en cuanto se conoce el título sin esperar a que
+        termine la descarga completa.
         """
         if interaction.guild is None:
             await interaction.response.send_message("Este comando solo funciona en servidores.", ephemeral=True)
@@ -418,21 +416,15 @@ class Music(commands.Cog):
             if voice_client is None:
                 return
 
-        metadata = await self._extract_metadata(search)
-        if metadata is None:
-            await interaction.followup.send("No pude encontrar la canción solicitada.", ephemeral=True)
-            return
+        status_msg = await interaction.followup.send("🔎 Buscando…", wait=True)
 
-        download_source = metadata.get("webpage_url") or search
-        status_msg = await interaction.followup.send(
-            f"🔍 Encontré: **{metadata['title']}** — descargando…",
-            wait=True,
-        )
+        async def _on_metadata_ready(title: str):
+            await status_msg.edit(content=f"🔍 Encontré: **{title}** — descargando…")
 
-        song = await self._download_audio(download_source, title=metadata["title"])
+        song = await self._download_audio(search, on_metadata_ready=_on_metadata_ready)
         if song is None:
             await status_msg.edit(
-                content=f"No pude descargar **{metadata['title']}**. Intenta de nuevo o usa otra URL."
+                content="No pude encontrar o descargar la canción solicitada. Intenta de nuevo o usa otra URL."
             )
             return
 
